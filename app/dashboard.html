@@ -1,0 +1,31 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sari · front desk</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f6f4ef;color:#1d1d1b}
+header{padding:20px 24px;border-bottom:1px solid #ddd8cc}h1{margin:0;font-size:20px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:24px;padding:24px}
+section{background:#fff;border:1px solid #e4dfd3;border-radius:10px;padding:16px}
+h2{font-size:15px;margin:0 0 12px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid #eee;font-size:14px}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:#eef3e8}.tag.transferred{background:#fde5e1}
+details{border-bottom:1px solid #eee;padding:8px 0}summary{cursor:pointer}.t{font-size:13px;color:#555;margin:4px 0}
+</style></head><body>
+<header><h1>Sari · resepsionis telepon</h1><div id="sub" class="t"></div></header>
+<main><section><h2>Janji temu</h2><table id="ap"><tr><th>Waktu</th><th>Hewan</th><th>Layanan</th><th>Dokter</th><th>Status</th></tr></table></section>
+<section><h2>Panggilan terakhir</h2><div id="calls"></div></section></main>
+<script>
+async function load(){
+ const d=await (await fetch('/api/today')).json();
+ const ap=document.getElementById('ap'); ap.querySelectorAll('tr+tr').forEach(r=>r.remove());
+ for(const a of d.appointments){const r=ap.insertRow();
+  [new Date(a.start).toLocaleString('id-ID',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}),
+   `${a.pet} (${a.species})`,a.service,a.vet,a.status].forEach(v=>r.insertCell().textContent=v)}
+ const c=document.getElementById('calls'); c.innerHTML='';
+ for(const k of d.calls){const el=document.createElement('details');
+  const s=document.createElement('summary'); s.textContent=`${k.phone} · ${new Date(k.started).toLocaleTimeString('id-ID')} `;
+  const tag=document.createElement('span'); tag.className='tag '+((k.outcome||'').split(':')[0]); tag.textContent=k.outcome||'in progress'; s.append(tag); el.append(s);
+  for(const m of JSON.parse(k.transcript||'[]')){const p=document.createElement('div');p.className='t';p.textContent=(m.role=='user'?'Penelepon: ':'Sari: ')+m.text;el.append(p)}
+  c.append(el)}
+ document.getElementById('sub').textContent='Diperbarui '+new Date().toLocaleTimeString('id-ID');
+}
+load(); setInterval(load,5000);
+</script></body></html>

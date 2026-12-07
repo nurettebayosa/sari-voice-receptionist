@@ -1,0 +1,184 @@
+"""Clinic data and the actions the voice agent can take (SQLite, no external services)."""
+import sqlite3, os, datetime as dt, json, re
+
+DB = os.environ.get("CLINIC_DB", os.path.join(os.path.dirname(__file__), "..", "clinic.db"))
+OPEN_HOURS = [(9, 12), (13, 17)]          # clinic hours, 30-minute slots
+SLOT_MIN = 30
+SERVICES = {
+    "checkup": {"id": "Pemeriksaan umum", "en": "General check-up", "minutes": 30, "price": 75000},
+    "vaccine": {"id": "Vaksinasi", "en": "Vaccination", "minutes": 30, "price": 150000},
+    "grooming": {"id": "Grooming", "en": "Grooming", "minutes": 60, "price": 120000},
+    "sterilization": {"id": "Sterilisasi", "en": "Spay / neuter", "minutes": 120, "price": 850000},
+}
+VETS = ["drh. Rina", "drh. Bayu"]
+# Symptoms that must go straight to the on-call vet, never into a booking.
+EMERGENCY = r"(tidak bernapas|ga(k)? napas|sesak|kejang|pingsan|tidak sadar|tertabrak|ketabrak|darah (banyak|terus)|pendarahan|keracunan|racun|makan coklat|cokelat|perut kembung|muntah darah|not breathing|seizure|hit by|poison|bleeding|collapsed|unconscious|chocolate|bloat)"
+
+
+def db():
+    c = sqlite3.connect(DB)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def init(seed=True):
+    with db() as c:
+        c.executescript("""
+        create table if not exists owners(phone text primary key, name text);
+        create table if not exists pets(id integer primary key, owner_phone text, name text, species text,
+            last_vaccine date, notes text);
+        create table if not exists appointments(id integer primary key, pet_id integer, owner_phone text,
+            service text, vet text, start text, minutes int, status text default 'booked', created text,
+            source text default 'phone');
+        create table if not exists calls(id integer primary key, call_sid text, phone text, started text,
+            ended text, outcome text, transcript text);
+        """)
+        if seed and not c.execute("select 1 from owners").fetchone():
+            c.execute("insert into owners values(?,?)", ("+6281234567890", "Budi"))
+            c.executemany("insert into pets(owner_phone,name,species,last_vaccine) values(?,?,?,?)", [
+                ("+6281234567890", "Mochi", "kucing", (dt.date.today() - dt.timedelta(days=380)).isoformat()),
+                ("+6281234567890", "Bruno", "anjing", (dt.date.today() - dt.timedelta(days=90)).isoformat()),
+            ])
+
+
+def _slots_for(day, minutes):
+    out = []
+    for a, b in OPEN_HOURS:
+        t = dt.datetime.combine(day, dt.time(a))
+        end = dt.datetime.combine(day, dt.time(b))
+        while t + dt.timedelta(minutes=minutes) <= end:
+            out.append(t)
+            t += dt.timedelta(minutes=SLOT_MIN)
+    return out
+
+
+def _busy(c, vet, start, minutes):
+    s, e = start, start + dt.timedelta(minutes=minutes)
+    for r in c.execute("select start, minutes from appointments where vet=? and status='booked' and substr(start,1,10)=?",
+                       (vet, start.date().isoformat())):
+        rs = dt.datetime.fromisoformat(r["start"]); re_ = rs + dt.timedelta(minutes=r["minutes"])
+        if s < re_ and rs < e:
+            return True
+    return False
+
+
+def parse_day(text, today=None):
+    """Accepts YYYY-MM-DD, 'today/hari ini', 'tomorrow/besok', 'lusa' or a weekday name."""
+    today = today or dt.date.today()
+    t = (text or "").strip().lower()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t):
+        return dt.date.fromisoformat(t)
+    if t in ("today", "hari ini", "sekarang"):
+        return today
+    if t in ("tomorrow", "besok"):
+        return today + dt.timedelta(days=1)
+    if t in ("lusa", "day after tomorrow"):
+        return today + dt.timedelta(days=2)
+    names = {"senin": 0, "selasa": 1, "rabu": 2, "kamis": 3, "jumat": 4, "sabtu": 5, "minggu": 6,
+             "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5, "sunday": 6}
+    if t in names:
+        d = (names[t] - today.weekday()) % 7 or 7
+        return today + dt.timedelta(days=d)
+    raise ValueError("unknown day: " + text)
+
+
+# ---------- actions exposed to the LLM ----------
+
+def lookup_caller(phone):
+    with db() as c:
+        o = c.execute("select * from owners where phone=?", (phone,)).fetchone()
+        if not o:
+            return {"known": False}
+        pets = []
+        for p in c.execute("select * from pets where owner_phone=?", (phone,)):
+            due = None
+            if p["last_vaccine"]:
+                due = (dt.date.fromisoformat(p["last_vaccine"]) + dt.timedelta(days=365)).isoformat()
+            pets.append({"name": p["name"], "species": p["species"], "vaccine_due": due,
+                         "vaccine_overdue": bool(due and due < dt.date.today().isoformat())})
+        appts = [dict(r) for r in c.execute(
+            "select a.id, p.name pet, a.service, a.vet, a.start from appointments a join pets p on p.id=a.pet_id "
+            "where a.owner_phone=? and a.status='booked' and a.start>=? order by a.start", (phone, dt.datetime.now().isoformat()))]
+        return {"known": True, "name": o["name"], "pets": pets, "upcoming": appts}
+
+
+def find_slots(service, day, part_of_day=None):
+    if service not in SERVICES:
+        return {"error": "unknown service", "services": list(SERVICES)}
+    d = parse_day(day)
+    if d.weekday() == 6:
+        return {"day": d.isoformat(), "closed": True, "note": "Clinic is closed on Sunday"}
+    m = SERVICES[service]["minutes"]
+    now = dt.datetime.now()
+    free = []
+    with db() as c:
+        for t in _slots_for(d, m):
+            if t <= now:
+                continue
+            if part_of_day == "morning" and t.hour >= 12: continue
+            if part_of_day == "afternoon" and t.hour < 12: continue
+            vets = [v for v in VETS if not _busy(c, v, t, m)]
+            if vets:
+                free.append({"time": t.strftime("%H:%M"), "vet": vets[0]})
+    return {"day": d.isoformat(), "service": service, "service_name": SERVICES[service]["id"], "price_idr": SERVICES[service]["price"],
+            "minutes": m, "slots": free[:6], "more": max(0, len(free) - 6)}
+
+
+def book(phone, owner_name, pet_name, species, service, day, time):
+    d = parse_day(day)
+    start = dt.datetime.combine(d, dt.time.fromisoformat(time))
+    m = SERVICES[service]["minutes"]
+    with db() as c:
+        vet = next((v for v in VETS if not _busy(c, v, start, m)), None)
+        if not vet:
+            return {"ok": False, "reason": "slot taken", "alternatives": find_slots(service, day)["slots"][:3]}
+        c.execute("insert or ignore into owners values(?,?)", (phone, owner_name))
+        pet = c.execute("select id from pets where owner_phone=? and lower(name)=lower(?)", (phone, pet_name)).fetchone()
+        pid = pet["id"] if pet else c.execute("insert into pets(owner_phone,name,species) values(?,?,?)",
+                                              (phone, pet_name, species)).lastrowid
+        aid = c.execute("insert into appointments(pet_id,owner_phone,service,vet,start,minutes,created) values(?,?,?,?,?,?,?)",
+                        (pid, phone, service, vet, start.isoformat(), m, dt.datetime.now().isoformat())).lastrowid
+    return {"ok": True, "appointment_id": aid, "vet": vet, "start": start.isoformat(),
+            "price_idr": SERVICES[service]["price"]}
+
+
+def cancel(phone, appointment_id):
+    with db() as c:
+        r = c.execute("update appointments set status='cancelled' where id=? and owner_phone=? and status='booked'",
+                      (appointment_id, phone))
+        return {"ok": r.rowcount == 1}
+
+
+def reschedule(phone, appointment_id, day, time):
+    with db() as c:
+        a = c.execute("select * from appointments where id=? and owner_phone=? and status='booked'",
+                      (appointment_id, phone)).fetchone()
+    if not a:
+        return {"ok": False, "reason": "appointment not found"}
+    p = None
+    with db() as c:
+        p = c.execute("select * from pets where id=?", (a["pet_id"],)).fetchone()
+        o = c.execute("select * from owners where phone=?", (phone,)).fetchone()
+        c.execute("update appointments set status='moved' where id=?", (appointment_id,))
+    r = book(phone, o["name"], p["name"], p["species"], a["service"], day, time)
+    if not r["ok"]:
+        with db() as c:
+            c.execute("update appointments set status='booked' where id=?", (appointment_id,))
+    return r
+
+
+def triage(description):
+    """Rule-based safety net that runs before the LLM decides anything about symptoms."""
+    if re.search(EMERGENCY, (description or "").lower()):
+        return {"urgency": "emergency", "action": "transfer_to_on_call_vet"}
+    return {"urgency": "routine", "action": "offer_checkup"}
+
+
+def log_call(call_sid, phone, outcome=None, transcript=None, ended=False):
+    with db() as c:
+        if not c.execute("select 1 from calls where call_sid=?", (call_sid,)).fetchone():
+            c.execute("insert into calls(call_sid,phone,started) values(?,?,?)", (call_sid, phone, dt.datetime.now().isoformat()))
+        if outcome or transcript or ended:
+            c.execute("update calls set outcome=coalesce(?,outcome), transcript=coalesce(?,transcript), ended=? where call_sid=?",
+                      (outcome, json.dumps(transcript, ensure_ascii=False) if transcript else None,
+                       dt.datetime.now().isoformat() if ended else None, call_sid))
