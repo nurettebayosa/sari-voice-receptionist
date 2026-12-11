@@ -12,7 +12,24 @@ SERVICES = {
 }
 VETS = ["drh. Rina", "drh. Bayu"]
 # Symptoms that must go straight to the on-call vet, never into a booking.
-EMERGENCY = r"(tidak bernapas|ga(k)? napas|sesak|kejang|pingsan|tidak sadar|tertabrak|ketabrak|darah (banyak|terus)|pendarahan|keracunan|racun|makan coklat|cokelat|perut kembung|muntah darah|not breathing|seizure|hit by|poison|bleeding|collapsed|unconscious|chocolate|bloat)"
+EMERGENCY = "|".join([
+    # breathing
+    r"\b(tidak|tak|ga|gak|nggak|enggak|ngga) (bisa |mau )?(ber)?na[pf]as", r"\b(susah|sulit|sesak) (ber)?na[pf]as", r"\bsesak\b",
+    r"not breathing", r"can'?t breathe", r"cannot breathe", r"(struggling|trouble|hard) (to )?breath",
+    # bleeding
+    r"\bdarah(nya)? (banyak|terus|ngucur|mengucur|(tidak|ga|gak|nggak) (mau )?berhenti)", r"\bberdarah (banyak|terus|parah|hebat)",
+    r"\b(pen|per)darahan", r"muntah darah", r"\bbleeding", r"vomiting blood",
+    # collapse, seizures
+    r"\bkejang", r"\bpingsan", r"\b(tidak|ga|gak|nggak) sadar", r"seizure", r"collapsed", r"unconscious",
+    # trauma
+    r"\b(ter|ke|di)tabrak", r"\b(ter|ke)lindas", r"hit by (a )?(car|bike|motorbike|motorcycle|truck|scooter)",
+    # poisoning (cokelat alone is also the colour brown; chocolate alone is also a Labrador colour)
+    r"\bkeracunan", r"\bracun", r"\b(makan|nelen|menelan|ketelan|tertelan) (\w+ ){0,2}(coklat|cokelat)", r"\b(coklat|cokelat)(nya)? (\w+ ){0,2}(dimakan|kemakan|termakan|ketelan|tertelan)",
+    r"poison", r"\b(ate|eaten|eating|swallowed) (\w+ ){0,3}chocolate",
+    # bloat, urinary blockage
+    r"perut(nya)? (kembung|membesar|bengkak)", r"\bbloat",
+    r"\b(tidak|ga|gak|nggak) bisa (pipis|kencing)", r"can'?t (pee|urinate)", r"straining to (pee|urinate)",
+])
 
 
 def db():
