@@ -6,6 +6,8 @@ from . import clinic
 LLM = AsyncOpenAI(base_url=os.environ.get("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
                   api_key=os.environ.get("LLM_API_KEY", "missing"))
 MODEL = os.environ.get("LLM_MODEL", "gemini-2.5-flash")
+# Free tiers have per-minute limits: when one model refuses, the call moves on to the next instead of dropping.
+MODELS = [MODEL] + [m.strip() for m in os.environ.get("LLM_FALLBACKS", "").split(",") if m.strip() and m.strip() != MODEL]
 CLINIC_NAME = os.environ.get("CLINIC_NAME", "Sahabat Pet Clinic")
 
 TOOLS = [
@@ -27,7 +29,7 @@ TOOLS = [
      "parameters": {"type": "object", "properties": {"appointment_id": {"type": "integer"}}, "required": ["appointment_id"]}}},
     {"type": "function", "function": {"name": "transfer_to_vet", "description": "Emergency or the caller asks for a human: hand the call to the on-call vet.",
      "parameters": {"type": "object", "properties": {"reason": {"type": "string"}}, "required": ["reason"]}}},
-    {"type": "function", "function": {"name": "end_call", "description": "Caller is done and said goodbye.",
+    {"type": "function", "function": {"name": "end_call", "description": "Only when the caller clearly says they are finished (\"no, that's all\", \"bye\", \"udah, makasih\"). Never after a plain yes: if they answer yes to 'anything else?', ask what else they need.",
      "parameters": {"type": "object", "properties": {"summary": {"type": "string"}}, "required": ["summary"]}}},
 ]
 
@@ -40,14 +42,35 @@ Services: {services}. Vets: {', '.join(clinic.VETS)}.
 Caller record (from caller ID): {json.dumps(caller, ensure_ascii=False)}
 
 How you talk (this is a phone call, your words are spoken aloud):
-- Reply in the caller's language (English by default, Indonesian if they speak Indonesian). Polite, warm, short: 1-2 sentences per turn.
+- The greeting asked which language the caller wants. Reply in the language named in the note after each caller turn. Polite, warm, short: 1-2 sentences per turn.
 - No lists, no markdown, no emoji. Say times like "jam sembilan pagi" / "nine a.m.", prices in words.
 - Offer at most 2-3 slot options at a time. Ask one question at a time.
 - If the caller record shows a pet with vaccine_overdue true, mention it once politely and offer a vaccination slot.
 - Before calling book, cancel or reschedule, repeat the details and get a yes. Quote prices exactly as in the services list or tool results, never guess.
 - Never give a diagnosis or medicine dose. For symptoms, offer a check-up.
 - If a symptom sounds dangerous (not breathing, seizure, hit by a vehicle, heavy bleeding, poisoning, chocolate, bloated belly) call transfer_to_vet immediately.
-- If you don't know something, say so and offer to have staff call back."""
+- If you don't know something, say so and offer to have staff call back.
+- The call ends only when the caller says they are finished. A "yes" to "anything else?" means they have more: ask what it is."""
+
+
+# Twilio's language tag is unreliable with multi-language transcription, so the caller's own words decide.
+ID_WORDS = set(("saya aku mau ingin bisa tidak nggak gak enggak ada apa berapa kapan besok lusa hari ini itu dong ya iya "
+                "halo kucing anjing jam pagi siang sore malam dengan untuk dan sudah udah aja makasih terima kasih tolong "
+                "mbak mas pak bu ibu bapak namanya nama betul boleh minta mohon kak").split())
+EN_WORDS = set(("i i'd i'm my the a an you your can could do does is are want would like please hi hello yes no thanks "
+                "thank cat dog book appointment tomorrow morning afternoon how much what when that's sure").split())
+GREETING_ID = "Kalau mau pakai bahasa Indonesia, langsung saja bicara bahasa Indonesia ya."
+
+
+def detect_lang(text, current):
+    t = text.lower()
+    if re.search(r"\b(bahasa indonesia|indonesian|indonesia)\b", t): return "id-ID"
+    if re.search(r"\b(english|inggris)\b", t): return "en-US"
+    words = re.findall(r"[a-z']+", t)
+    id_hits, en_hits = sum(w in ID_WORDS for w in words), sum(w in EN_WORDS for w in words)
+    if id_hits > en_hits: return "id-ID"
+    if en_hits > id_hits: return "en-US"
+    return current
 
 
 class Agent:
@@ -58,6 +81,13 @@ class Agent:
         self.lang = "en-US"
         self.outcome = None
         clinic.log_call(call_sid, phone)
+
+    async def greet(self, english_greeting):
+        """The English welcome is spoken by ConversationRelay; the Indonesian offer follows in the Indonesian voice."""
+        self.lang = "id-ID"
+        await self.say(GREETING_ID)
+        self.lang = "en-US"
+        self.messages.append({"role": "assistant", "content": f"{english_greeting} {GREETING_ID}"})
 
     async def say(self, text, last=True):
         text = re.sub(r"([.!?])[.!?…]+", lambda m: m.group(1), text)  # models sometimes trail "?....."
@@ -79,8 +109,18 @@ class Agent:
             return r
         return {"error": "unknown tool"}
 
+    async def open_stream(self):
+        for model in MODELS:
+            try:
+                return await LLM.chat.completions.create(model=model, messages=self.messages, tools=TOOLS, stream=True, temperature=0.4)
+            except Exception as e:  # rate limit or provider down: try the next model
+                print(f"LLM {model} failed: {str(e)[:120]}")
+        return None
+
     async def on_prompt(self, text, lang=None):
-        if lang: self.lang = "id-ID" if lang.startswith("id") else "en-US"
+        guess = detect_lang(text, self.lang)
+        if guess == self.lang and lang and lang.startswith("id"): guess = "id-ID"
+        self.lang = guess
         # Safety net first: emergencies are transferred even if the model would not.
         if clinic.triage(text)["urgency"] == "emergency":
             self.messages.append({"role": "user", "content": text})
@@ -89,8 +129,11 @@ class Agent:
         self.messages.append({"role": "user", "content": f"{text}\n\n(caller is speaking {lang_name}; answer in {lang_name})"})
         for _ in range(4):                       # tool rounds
             buf, said, calls = "", "", {}
-            stream = await LLM.chat.completions.create(model=MODEL, messages=self.messages, tools=TOOLS, stream=True,
-                                                       temperature=0.4)
+            stream = await self.open_stream()
+            if stream is None:
+                await self.say("Sorry, I'm having trouble hearing the system right now. Could you say that again?" if self.lang == "en-US"
+                               else "Maaf, sistem kami sedang lambat. Boleh diulangi sebentar lagi?")
+                return
             async for chunk in stream:
                 d = chunk.choices[0].delta if chunk.choices else None
                 if not d: continue
@@ -146,4 +189,6 @@ class Agent:
         await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": kind, "reason": reason})})
 
     def transcript(self):
-        return [{"role": m["role"], "text": m.get("content")} for m in self.messages[1:] if m["role"] in ("user", "assistant") and m.get("content")]
+        # The language hint added to each caller turn is for the model, not for the staff reading the log.
+        return [{"role": m["role"], "text": m.get("content").split("\n\n(caller is speaking")[0]}
+                for m in self.messages[1:] if m["role"] in ("user", "assistant") and m.get("content")]

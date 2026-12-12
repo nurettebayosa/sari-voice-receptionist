@@ -13,6 +13,10 @@ API_KEY = os.environ.get("TWILIO_API_KEY", "")
 API_SECRET = os.environ.get("TWILIO_API_SECRET", "")
 TWIML_APP_SID = os.environ.get("TWIML_APP_SID", "")
 CALL_PAGE_KEY = os.environ.get("CALL_PAGE_KEY", "")   # optional: /call?key=... so a public tunnel can't spend the minutes
+# One voice for both languages, so Sari sounds like the same person when the caller switches.
+TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "ElevenLabs")
+VOICE_EN = os.environ.get("VOICE_EN", "21m00Tcm4TlvDq8ikWAM-v4")
+VOICE_ID = os.environ.get("VOICE_ID", VOICE_EN)
 DEMO_CALLERS = {"budi": "+6281234567890"}               # a saved client from the demo data, to show caller recognition
 app = FastAPI(title="Sari – voice receptionist")
 clinic.init()
@@ -50,9 +54,12 @@ def call_page():
     return open(os.path.join(os.path.dirname(__file__), "call.html"), encoding="utf-8").read()
 
 
+GREETING = f"Hi, thanks for calling {CLINIC_NAME}, this is Sari. Would you like to talk in English or in Indonesian?"
+
+
 @app.post("/twiml")
 async def incoming(request: Request):
-    greet = f"Hi, thanks for calling {CLINIC_NAME}, this is Sari. How can I help?"
+    greet = GREETING
     form = await request.form()
     caller = DEMO_CALLERS.get(form.get("As", ""), "")
     param = f'<Parameter name="caller" value="{html.escape(caller)}"/>' if caller else ""
@@ -60,11 +67,10 @@ async def incoming(request: Request):
         f'<Connect action="https://{PUBLIC_HOST}/handoff">'
         f'<ConversationRelay url="wss://{PUBLIC_HOST}/ws" welcomeGreeting="{html.escape(greet)}" '
         f'language="en-US" transcriptionLanguage="multi" interruptible="any" ignoreBackchannel="true" '
-        f'ttsProvider="Google" voice="en-US-Neural2-F" '
+        f'ttsProvider="{TTS_PROVIDER}" voice="{VOICE_EN}" '
         f'hints="vaccine,grooming,neuter,spay,vaksin,steril,kucing,anjing,besok">'
-        # Sari is a woman's voice in both languages.
-        f'<Language code="en-US" ttsProvider="Google" voice="en-US-Neural2-F"/>'
-        f'<Language code="id-ID" ttsProvider="Google" voice="id-ID-Wavenet-A"/>{param}'
+        f'<Language code="en-US" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_EN}"/>'
+        f'<Language code="id-ID" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_ID}"/>{param}'
         f"</ConversationRelay></Connect>")
 
 
@@ -89,6 +95,7 @@ async def ws(socket: WebSocket):
             if t == "setup":
                 caller = (msg.get("customParameters") or {}).get("caller") or msg.get("from", "")
                 agent = Agent(msg.get("callSid", "sim"), caller, send)
+                await agent.greet(GREETING)
             elif t == "prompt" and agent and msg.get("last", True):
                 await agent.on_prompt(msg.get("voicePrompt", ""), msg.get("lang"))
             elif t == "interrupt" and agent:
