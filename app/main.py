@@ -17,6 +17,9 @@ CALL_PAGE_KEY = os.environ.get("CALL_PAGE_KEY", "")   # optional: /call?key=... 
 TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "Google")
 VOICE_EN = os.environ.get("VOICE_EN", "en-US-Chirp3-HD-Aoede")
 VOICE_ID = os.environ.get("VOICE_ID", "id-ID-Chirp3-HD-Aoede")
+# Speech recognition per language, "Provider:model".
+STT_EN = os.environ.get("STT_EN", "Deepgram:nova-3-general").split(":")
+STT_ID = os.environ.get("STT_ID", "Deepgram:nova-2-general").split(":")
 DEMO_CALLERS = {"budi": "+6281234567890"}               # a saved client from the demo data, to show caller recognition
 app = FastAPI(title="Sari – voice receptionist")
 clinic.init()
@@ -71,8 +74,8 @@ async def incoming(request: Request):
         f'hints="vaccine,grooming,neuter,spay,Indonesian,bahasa Indonesia">'
         # Multi-language transcription has no Indonesian, so each language gets its own recognizer;
         # the agent switches when the caller picks Indonesian.
-        f'<Language code="en-US" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_EN}" transcriptionProvider="Deepgram" speechModel="nova-3-general"/>'
-        f'<Language code="id-ID" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_ID}" transcriptionProvider="Google" speechModel="telephony"/>{param}'
+        f'<Language code="en-US" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_EN}" transcriptionProvider="{STT_EN[0]}" speechModel="{STT_EN[1]}"/>'
+        f'<Language code="id-ID" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_ID}" transcriptionProvider="{STT_ID[0]}" speechModel="{STT_ID[1]}"/>{param}'
         f"</ConversationRelay></Connect>")
 
 
@@ -89,17 +92,21 @@ async def handoff(request: Request):
 async def ws(socket: WebSocket):
     await socket.accept()
     agent = None
-    send = lambda m: socket.send_text(json.dumps(m))
+    debug = os.environ.get("DEBUG_WS")
+    async def send(m):
+        if debug: print("->", json.dumps(m, ensure_ascii=False)[:160])
+        await socket.send_text(json.dumps(m))
     try:
         while True:
             msg = json.loads(await socket.receive_text())
             t = msg.get("type")
+            if debug and t != "setup": print("<-", json.dumps(msg, ensure_ascii=False)[:200])
             if t == "setup":
                 caller = (msg.get("customParameters") or {}).get("caller") or msg.get("from", "")
                 agent = Agent(msg.get("callSid", "sim"), caller, send)
                 await agent.greet(GREETING)
             elif t == "prompt" and agent and msg.get("last", True):
-                await agent.on_prompt(msg.get("voicePrompt", ""), msg.get("lang"))
+                agent.hear(msg.get("voicePrompt", ""))
             elif t == "interrupt" and agent:
                 # keep the model's memory honest: the caller only heard part of the last reply
                 for m in reversed(agent.messages):
@@ -110,6 +117,7 @@ async def ws(socket: WebSocket):
                 print("ConversationRelay error:", msg.get("description"))
     except WebSocketDisconnect:
         if agent:
+            if agent.task and not agent.task.done(): agent.task.cancel()
             clinic.log_call(agent.call_sid, agent.phone, agent.outcome, agent.transcript(), ended=True)
 
 

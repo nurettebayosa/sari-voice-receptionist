@@ -1,5 +1,5 @@
 """One phone call = one Agent. Streams LLM text to ConversationRelay and runs clinic tools."""
-import json, os, re, datetime as dt
+import asyncio, json, os, re, time, datetime as dt
 from openai import AsyncOpenAI
 from . import clinic
 
@@ -44,6 +44,7 @@ Caller record (from caller ID): {json.dumps(caller, ensure_ascii=False)}
 How you talk (this is a phone call, your words are spoken aloud):
 - The greeting asked which language the caller wants. Reply in the language named in the note after each caller turn. Polite, warm, short: 1-2 sentences per turn.
 - No lists, no markdown, no emoji. Say times like "jam sembilan pagi" / "nine a.m.", prices in words.
+- Never assume the service: if the caller has not named one, ask which (check-up, vaccine, grooming, sterilisation).
 - Offer at most 2-3 slot options at a time. Ask one question at a time.
 - If the caller record shows a pet with vaccine_overdue true, mention it once politely and offer a vaccination slot.
 - Before calling book, cancel or reschedule, repeat the details and get a yes. Quote prices exactly as in the services list or tool results, never guess.
@@ -51,6 +52,7 @@ How you talk (this is a phone call, your words are spoken aloud):
 - If a symptom sounds dangerous (not breathing, seizure, hit by a vehicle, heavy bleeding, poisoning, chocolate, bloated belly) call transfer_to_vet immediately.
 - If you don't know something, say so and offer to have staff call back.
 - Call the caller by name only if the caller record has it or they say "my name is ..." / "nama saya ...". Speech recognition can mishear words as names.
+- Never greet with a time of day (no "selamat pagi/siang/sore/malam", no "good morning"): just "Halo".
 - The call ends only when the caller says they are finished. A "yes" to "anything else?" means they have more: ask what it is."""
 
 
@@ -60,6 +62,12 @@ ID_WORDS = set(("saya aku mau ingin bisa tidak nggak gak enggak ada apa berapa k
                 "mbak mas pak bu ibu bapak namanya nama betul boleh minta mohon kak").split())
 EN_WORDS = set(("i i'd i'm my the a an you your can could do does is are want would like please hi hello yes no thanks "
                 "thank cat dog book appointment tomorrow morning afternoon how much what when that's sure").split())
+# "that's all" closes the call after Sari's reply; a bare "thanks" only when Sari answered with a goodbye.
+CLOSING = re.compile(r"\b(itu aja|itu saja|udah cukup|sudah cukup|udah gitu aja|that's all|that is all|nothing else|bye|goodbye)\b")
+THANKS = re.compile(r"\b(makasih|terima kasih|thanks|thank you)\b")
+GOODBYE = re.compile(r"(sampai jumpa|goodbye|bye\b|have a (nice|good|great) day|semoga|sama-sama|terima kasih kembali|you're welcome)")
+# A booking, cancel or move happens only right after the caller said yes to the details read back to them.
+YES = re.compile(r"\b(iya|ya|yes|yep|yeah|betul|benar|bener|boleh|oke|ok|okay|sure|correct|right|silakan|jadi|setuju|confirm)\b")
 GREETING_ID = "Kalau mau pakai bahasa Indonesia, bilang saja: Indonesia."
 
 
@@ -83,7 +91,32 @@ class Agent:
         self.messages = [{"role": "system", "content": system_prompt(self.caller)}]
         self.lang = "en-US"
         self.outcome = None
+        self.task = self.prev = None
+        self.snap, self.pending, self.heard_at, self.committed = None, "", 0.0, False
         clinic.log_call(call_sid, phone)
+
+    def hear(self, text):
+        """Speech recognition can cut one sentence into several prompts ("Udah?" / "Itu aja." / "Makasih.").
+        A prompt that arrives while the last one is still being answered joins it, and the answer starts again,
+        unless that answer already changed something (a booking) or the caller paused for a while."""
+        now = time.monotonic()
+        running = self.task is not None and not self.task.done()
+        if running and not self.committed and now - self.heard_at < 4:
+            self.task.cancel()
+            if self.snap is not None: del self.messages[self.snap:]
+            self.pending = f"{self.pending} {text}".strip()
+        else:
+            self.pending, self.prev = text, (self.task if running else None)
+        self.heard_at, self.snap = now, None
+        self.task = asyncio.create_task(self._turn(self.prev, self.pending))
+
+    async def _turn(self, prev, text):
+        if prev is not None:
+            try: await prev
+            except BaseException: pass
+        await asyncio.sleep(0.3)  # a short wait catches most split sentences before any word is spoken
+        self.snap, self.committed = len(self.messages), False
+        await self.on_prompt(text)
 
     async def greet(self, english_greeting):
         """The English welcome is spoken by ConversationRelay; the Indonesian offer follows in the Indonesian voice."""
@@ -94,21 +127,34 @@ class Agent:
 
     async def say(self, text, last=True):
         text = re.sub(r"([.!?])[.!?…]+", lambda m: m.group(1), text)  # models sometimes trail "?....."
+        self._spoken_tail = text if text.strip() else getattr(self, "_spoken_tail", "")
+        if getattr(self, "_t0", None):
+            print(f"first words after {time.monotonic() - self._t0:.1f}s"); self._t0 = None
         await self.send({"type": "text", "token": text, "last": last, "lang": self.lang})
+
+    def _confirmed(self):
+        """True when Sari's last words were a question and the caller's answer is a yes."""
+        users = [m for m in self.messages if m["role"] == "user"]
+        asked = [m for m in self.messages[:self.messages.index(users[-1])] if m["role"] == "assistant" and m.get("content")] if users else []
+        if not users or not asked: return False
+        answer = users[-1]["content"].split("\n\n(caller is speaking")[0].lower()
+        return "?" in asked[-1]["content"] and bool(YES.search(answer))
 
     def _run_tool(self, name, args):
         if name == "find_slots": return clinic.find_slots(**args)
+        if name in ("book", "reschedule", "cancel") and not self._confirmed():
+            return {"ok": False, "error": "Not done yet: read the details back to the caller (pet, service, day, time, price) and ask them to confirm. Call this again only after they say yes."}
         if name == "book":
             r = clinic.book(self.phone, **args)
-            if r.get("ok"): self.outcome = f"booked #{r['appointment_id']}"
+            if r.get("ok"): self.outcome, self.committed = f"booked #{r['appointment_id']}", True
             return r
         if name == "reschedule":
             r = clinic.reschedule(self.phone, **args)
-            if r.get("ok"): self.outcome = f"rescheduled to #{r['appointment_id']}"
+            if r.get("ok"): self.outcome, self.committed = f"rescheduled to #{r['appointment_id']}", True
             return r
         if name == "cancel":
             r = clinic.cancel(self.phone, **args)
-            if r.get("ok"): self.outcome = f"cancelled #{args['appointment_id']}"
+            if r.get("ok"): self.outcome, self.committed = f"cancelled #{args['appointment_id']}", True
             return r
         return {"error": "unknown tool"}
 
@@ -121,6 +167,7 @@ class Agent:
         return None
 
     async def on_prompt(self, text, lang=None):
+        self._t0 = time.monotonic()
         guess = detect_lang(text, self.lang)
         if guess != self.lang:
             self.lang = guess
@@ -165,6 +212,10 @@ class Agent:
                                       "function": {"name": c["name"], "arguments": c["args"] or "{}"}} for i, c in calls.items()]
             self.messages.append(msg)
             if not calls:
+                # The model sometimes says goodbye without hanging up; close the call for it.
+                t = text.lower()
+                if CLOSING.search(t) or (THANKS.search(t) and GOODBYE.search(said.lower())):
+                    await self.end("done")
                 return
             for i, c in calls.items():
                 args = json.loads(c["args"] or "{}")
@@ -190,6 +241,10 @@ class Agent:
         await self.end("transfer", reason)
 
     async def end(self, kind, reason=""):
+        self.committed = True
+        # "end" hangs up at once, so let the last sentence finish playing first (about 14 characters a second).
+        last = next((m.get("content") or "" for m in reversed(self.messages) if m["role"] == "assistant"), "")
+        await asyncio.sleep(min(8, 1.5 + len(getattr(self, "_spoken_tail", "") or last) / 14))
         clinic.log_call(self.call_sid, self.phone, self.outcome, self.transcript(), ended=True)
         await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": kind, "reason": reason})})
 
