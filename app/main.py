@@ -14,9 +14,9 @@ API_SECRET = os.environ.get("TWILIO_API_SECRET", "")
 TWIML_APP_SID = os.environ.get("TWIML_APP_SID", "")
 CALL_PAGE_KEY = os.environ.get("CALL_PAGE_KEY", "")   # optional: /call?key=... so a public tunnel can't spend the minutes
 # One voice for both languages, so Sari sounds like the same person when the caller switches.
-TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "ElevenLabs")
-VOICE_EN = os.environ.get("VOICE_EN", "21m00Tcm4TlvDq8ikWAM-v4")
-VOICE_ID = os.environ.get("VOICE_ID", VOICE_EN)
+TTS_PROVIDER = os.environ.get("TTS_PROVIDER", "Google")
+VOICE_EN = os.environ.get("VOICE_EN", "en-US-Chirp3-HD-Aoede")
+VOICE_ID = os.environ.get("VOICE_ID", "id-ID-Chirp3-HD-Aoede")
 DEMO_CALLERS = {"budi": "+6281234567890"}               # a saved client from the demo data, to show caller recognition
 app = FastAPI(title="Sari – voice receptionist")
 clinic.init()
@@ -66,11 +66,13 @@ async def incoming(request: Request):
     return twiml(
         f'<Connect action="https://{PUBLIC_HOST}/handoff">'
         f'<ConversationRelay url="wss://{PUBLIC_HOST}/ws" welcomeGreeting="{html.escape(greet)}" '
-        f'language="en-US" transcriptionLanguage="multi" interruptible="any" ignoreBackchannel="true" '
+        f'language="en-US" interruptible="any" ignoreBackchannel="true" '
         f'ttsProvider="{TTS_PROVIDER}" voice="{VOICE_EN}" '
-        f'hints="vaccine,grooming,neuter,spay,vaksin,steril,kucing,anjing,besok">'
-        f'<Language code="en-US" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_EN}"/>'
-        f'<Language code="id-ID" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_ID}"/>{param}'
+        f'hints="vaccine,grooming,neuter,spay,Indonesian,bahasa Indonesia">'
+        # Multi-language transcription has no Indonesian, so each language gets its own recognizer;
+        # the agent switches when the caller picks Indonesian.
+        f'<Language code="en-US" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_EN}" transcriptionProvider="Deepgram" speechModel="nova-3-general"/>'
+        f'<Language code="id-ID" ttsProvider="{TTS_PROVIDER}" voice="{VOICE_ID}" transcriptionProvider="Google" speechModel="telephony"/>{param}'
         f"</ConversationRelay></Connect>")
 
 

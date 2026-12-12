@@ -50,6 +50,7 @@ How you talk (this is a phone call, your words are spoken aloud):
 - Never give a diagnosis or medicine dose. For symptoms, offer a check-up.
 - If a symptom sounds dangerous (not breathing, seizure, hit by a vehicle, heavy bleeding, poisoning, chocolate, bloated belly) call transfer_to_vet immediately.
 - If you don't know something, say so and offer to have staff call back.
+- Call the caller by name only if the caller record has it or they say "my name is ..." / "nama saya ...". Speech recognition can mishear words as names.
 - The call ends only when the caller says they are finished. A "yes" to "anything else?" means they have more: ask what it is."""
 
 
@@ -59,17 +60,19 @@ ID_WORDS = set(("saya aku mau ingin bisa tidak nggak gak enggak ada apa berapa k
                 "mbak mas pak bu ibu bapak namanya nama betul boleh minta mohon kak").split())
 EN_WORDS = set(("i i'd i'm my the a an you your can could do does is are want would like please hi hello yes no thanks "
                 "thank cat dog book appointment tomorrow morning afternoon how much what when that's sure").split())
-GREETING_ID = "Kalau mau pakai bahasa Indonesia, langsung saja bicara bahasa Indonesia ya."
+GREETING_ID = "Kalau mau pakai bahasa Indonesia, bilang saja: Indonesia."
 
 
 def detect_lang(text, current):
+    """An explicit choice always wins; otherwise only a clear sentence moves the call to the other language,
+    so a short "yes" or "ok" never flips it."""
     t = text.lower()
-    if re.search(r"\b(bahasa indonesia|indonesian|indonesia)\b", t): return "id-ID"
+    if re.search(r"\b(bahasa|indonesian|indonesia|indo)\b", t): return "id-ID"
     if re.search(r"\b(english|inggris)\b", t): return "en-US"
     words = re.findall(r"[a-z']+", t)
     id_hits, en_hits = sum(w in ID_WORDS for w in words), sum(w in EN_WORDS for w in words)
-    if id_hits > en_hits: return "id-ID"
-    if en_hits > id_hits: return "en-US"
+    if len(words) >= 3 and id_hits >= en_hits + 2: return "id-ID"
+    if len(words) >= 3 and en_hits >= id_hits + 2: return "en-US"
     return current
 
 
@@ -119,8 +122,10 @@ class Agent:
 
     async def on_prompt(self, text, lang=None):
         guess = detect_lang(text, self.lang)
-        if guess == self.lang and lang and lang.startswith("id"): guess = "id-ID"
-        self.lang = guess
+        if guess != self.lang:
+            self.lang = guess
+            # Move speech recognition and the voice to the caller's language (configured in <Language> elements).
+            await self.send({"type": "language", "ttsLanguage": guess, "transcriptionLanguage": guess})
         # Safety net first: emergencies are transferred even if the model would not.
         if clinic.triage(text)["urgency"] == "emergency":
             self.messages.append({"role": "user", "content": text})

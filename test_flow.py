@@ -6,10 +6,12 @@ SCRIPTS = {
  "english": ["Hi, do you do grooming for dogs?", "How much is it?", "Can I come on Saturday afternoon?"],
  # a "yes" to "anything else?" must not end the call
  "english_more": ["Hi, I'd like to book a vaccine for my cat", "Monday at ten is fine", "Yes, that's right", "Yes", "Do you also do grooming? How much?", "No, that's all, bye"],
+ # picks Indonesian first, as the greeting asks; a short "iya" must not flip back to English
+ "pilih_id": ["Indonesia", "Halo, saya mau steril kucing saya", "Kucing betina, namanya Kiko", "Selasa pagi ada?", "Jam sembilan", "Nama saya Rina", "Iya", "Udah itu aja, makasih"],
  # a first-time caller in Indonesian
  "baru_id": ["Halo, saya mau steril kucing saya", "Kucing betina, namanya Kiko", "Selasa pagi ada?", "Jam sembilan", "Nama saya Rina", "Iya betul", "Udah itu aja, makasih"],
 }
-PHONES = {"english": "+15550001111", "baru_id": "+6285700001111"}
+PHONES = {"english": "+15550001111", "baru_id": "+6285700001111", "pilih_id": "+6285700002222"}
 async def run(name, phone):
     async with websockets.connect("ws://localhost:8000/ws") as ws:
         await ws.send(json.dumps({"type": "setup", "callSid": "CA" + name, "from": phone}))
@@ -22,6 +24,8 @@ async def run(name, phone):
             line = ""
             while True:
                 m = json.loads(await asyncio.wait_for(ws.recv(), 90))
+                if m["type"] == "language":
+                    print("   [switch to", m.get("transcriptionLanguage"), "]"); continue
                 if m["type"] == "text":
                     line += m["token"]
                     if m.get("last"): print("Sari:", line.strip()); break
