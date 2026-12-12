@@ -1,0 +1,31 @@
+# One free web service on Render. Secrets are entered in the dashboard (sync: false), never committed.
+services:
+  - type: web
+    name: sari-voice-receptionist
+    runtime: python
+    plan: free
+    region: virginia          # close to Twilio's US1 edge, where Conversation Relay runs
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_FALLBACKS
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_API_KEY
+        sync: false
+      - key: TWILIO_API_SECRET
+        sync: false
+      - key: TWIML_APP_SID
+        sync: false
+      - key: ON_CALL_VET_NUMBER
+        sync: false

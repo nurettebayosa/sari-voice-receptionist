@@ -5,7 +5,8 @@ from fastapi.responses import Response, HTMLResponse, JSONResponse
 from . import clinic
 from .agent import Agent, CLINIC_NAME
 
-PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "localhost:8000")      # e.g. abc.trycloudflare.com
+# e.g. abc.trycloudflare.com; on Render the service's own hostname is used when PUBLIC_HOST is not set
+PUBLIC_HOST = os.environ.get("PUBLIC_HOST") or os.environ.get("RENDER_EXTERNAL_HOSTNAME") or "localhost:8000"
 ON_CALL_VET = os.environ.get("ON_CALL_VET_NUMBER", "")
 # Browser calls (Twilio Voice SDK) need no phone number: the page gets a short-lived token for the TwiML App.
 ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
@@ -119,6 +120,12 @@ async def ws(socket: WebSocket):
         if agent:
             if agent.task and not agent.task.done(): agent.task.cancel()
             clinic.log_call(agent.call_sid, agent.phone, agent.outcome, agent.transcript(), ended=True)
+
+
+@app.get("/health")
+def health():
+    """Cheap check for the host and the keep-alive ping: no model call, no database write."""
+    return {"ok": True}
 
 
 @app.get("/api/today")

@@ -38,6 +38,10 @@ Point your Twilio number's voice webhook to `https://<PUBLIC_HOST>/twiml` (HTTP 
 
 No phone number yet? Open `https://<PUBLIC_HOST>/call` to call Sari from the browser with the Twilio Voice SDK. Or `python sim.py` lets you type to Sari over the same WebSocket protocol Twilio uses, and `python test_flow.py` runs scripted calls (booking, emergency, English).
 
+## Host it (free)
+
+`render.yaml` describes one free Render web service: connect the repo, enter the secrets in the dashboard, and the server uses Render's own hostname for the TwiML and WebSocket URLs. Free services sleep after 15 minutes idle, so point a free uptime ping (for example cron-job.org, every 10 minutes) at `/health`, which makes no model call. The demo clinic is seeded on start.
+
 ## License
 
 MIT
