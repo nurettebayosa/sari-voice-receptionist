@@ -146,11 +146,18 @@ def book(phone, owner_name, pet_name, species, service, day, time):
     start = dt.datetime.combine(d, dt.time.fromisoformat(time))
     m = SERVICES[service]["minutes"]
     with db() as c:
+        pet = c.execute("select id from pets where owner_phone=? and lower(name)=lower(?)", (phone, pet_name)).fetchone()
+        if pet:
+            # A repeated "yes" (or a second call) must not book the same pet twice for the same service and time.
+            same = c.execute("select id, vet from appointments where pet_id=? and service=? and start=? and status='booked'",
+                             (pet["id"], service, start.isoformat())).fetchone()
+            if same:
+                return {"ok": True, "already_booked": True, "appointment_id": same["id"], "vet": same["vet"],
+                        "start": start.isoformat(), "price_idr": SERVICES[service]["price"]}
         vet = next((v for v in VETS if not _busy(c, v, start, m)), None)
         if not vet:
             return {"ok": False, "reason": "slot taken", "alternatives": find_slots(service, day)["slots"][:3]}
         c.execute("insert or ignore into owners values(?,?)", (phone, owner_name))
-        pet = c.execute("select id from pets where owner_phone=? and lower(name)=lower(?)", (phone, pet_name)).fetchone()
         pid = pet["id"] if pet else c.execute("insert into pets(owner_phone,name,species) values(?,?,?)",
                                               (phone, pet_name, species)).lastrowid
         aid = c.execute("insert into appointments(pet_id,owner_phone,service,vet,start,minutes,created) values(?,?,?,?,?,?,?)",

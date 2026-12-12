@@ -1,5 +1,5 @@
 """FastAPI server: TwiML webhook, ConversationRelay WebSocket, handoff action and a staff dashboard."""
-import json, os, html
+import json, os, html, time, hmac, hashlib, base64, secrets
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, HTMLResponse, JSONResponse
 from . import clinic
@@ -7,6 +7,13 @@ from .agent import Agent, CLINIC_NAME
 
 PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "localhost:8000")      # e.g. abc.trycloudflare.com
 ON_CALL_VET = os.environ.get("ON_CALL_VET_NUMBER", "")
+# Browser calls (Twilio Voice SDK) need no phone number: the page gets a short-lived token for the TwiML App.
+ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "")
+API_KEY = os.environ.get("TWILIO_API_KEY", "")
+API_SECRET = os.environ.get("TWILIO_API_SECRET", "")
+TWIML_APP_SID = os.environ.get("TWIML_APP_SID", "")
+CALL_PAGE_KEY = os.environ.get("CALL_PAGE_KEY", "")   # optional: /call?key=... so a public tunnel can't spend the minutes
+DEMO_CALLERS = {"budi": "+6281234567890"}               # a saved client from the demo data, to show caller recognition
 app = FastAPI(title="Sari – voice receptionist")
 clinic.init()
 
@@ -15,15 +22,49 @@ def twiml(body):
     return Response('<?xml version="1.0" encoding="UTF-8"?><Response>' + body + "</Response>", media_type="text/xml")
 
 
+def _b64(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def access_token(identity, ttl=600):
+    """Twilio Access Token (a JWT signed with the API key secret) with an outgoing Voice grant."""
+    now = int(time.time())
+    head = {"typ": "JWT", "alg": "HS256", "cty": "twilio-fpa;v=1"}
+    body = {"jti": f"{API_KEY}-{now}", "iss": API_KEY, "sub": ACCOUNT_SID, "iat": now, "nbf": now, "exp": now + ttl,
+            "grants": {"identity": identity, "voice": {"outgoing": {"application_sid": TWIML_APP_SID}}}}
+    signing = _b64(json.dumps(head, separators=(",", ":")).encode()) + "." + _b64(json.dumps(body, separators=(",", ":")).encode())
+    return signing + "." + _b64(hmac.new(API_SECRET.encode(), signing.encode(), hashlib.sha256).digest())
+
+
+@app.get("/token")
+def token(key: str = ""):
+    if not (ACCOUNT_SID and API_KEY and API_SECRET and TWIML_APP_SID):
+        return JSONResponse({"error": "Browser calls are not set up on this server"}, status_code=503)
+    if CALL_PAGE_KEY and not hmac.compare_digest(key, CALL_PAGE_KEY):
+        return JSONResponse({"error": "Wrong key"}, status_code=403)
+    return JSONResponse({"token": access_token("web-" + secrets.token_hex(4))})
+
+
+@app.get("/call", response_class=HTMLResponse)
+def call_page():
+    return open(os.path.join(os.path.dirname(__file__), "call.html"), encoding="utf-8").read()
+
+
 @app.post("/twiml")
 async def incoming(request: Request):
-    greet = f"Halo, {CLINIC_NAME}, dengan Sari. Ada yang bisa saya bantu?"
+    greet = f"Hi, thanks for calling {CLINIC_NAME}, this is Sari. How can I help?"
+    form = await request.form()
+    caller = DEMO_CALLERS.get(form.get("As", ""), "")
+    param = f'<Parameter name="caller" value="{html.escape(caller)}"/>' if caller else ""
     return twiml(
         f'<Connect action="https://{PUBLIC_HOST}/handoff">'
         f'<ConversationRelay url="wss://{PUBLIC_HOST}/ws" welcomeGreeting="{html.escape(greet)}" '
-        f'ttsLanguage="id-ID" transcriptionLanguage="multi" interruptible="any" ignoreBackchannel="true" '
-        f'hints="vaksin,grooming,sterilisasi,steril,kucing,anjing,besok,lusa">'
-        f'<Language code="id-ID"/><Language code="en-US"/>'
+        f'language="en-US" transcriptionLanguage="multi" interruptible="any" ignoreBackchannel="true" '
+        f'ttsProvider="Google" voice="en-US-Neural2-F" '
+        f'hints="vaccine,grooming,neuter,spay,vaksin,steril,kucing,anjing,besok">'
+        # Sari is a woman's voice in both languages.
+        f'<Language code="en-US" ttsProvider="Google" voice="en-US-Neural2-F"/>'
+        f'<Language code="id-ID" ttsProvider="Google" voice="id-ID-Wavenet-A"/>{param}'
         f"</ConversationRelay></Connect>")
 
 
@@ -46,7 +87,8 @@ async def ws(socket: WebSocket):
             msg = json.loads(await socket.receive_text())
             t = msg.get("type")
             if t == "setup":
-                agent = Agent(msg.get("callSid", "sim"), msg.get("from", ""), send)
+                caller = (msg.get("customParameters") or {}).get("caller") or msg.get("from", "")
+                agent = Agent(msg.get("callSid", "sim"), caller, send)
             elif t == "prompt" and agent and msg.get("last", True):
                 await agent.on_prompt(msg.get("voicePrompt", ""), msg.get("lang"))
             elif t == "interrupt" and agent:

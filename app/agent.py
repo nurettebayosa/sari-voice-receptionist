@@ -6,7 +6,7 @@ from . import clinic
 LLM = AsyncOpenAI(base_url=os.environ.get("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
                   api_key=os.environ.get("LLM_API_KEY", "missing"))
 MODEL = os.environ.get("LLM_MODEL", "gemini-2.5-flash")
-CLINIC_NAME = os.environ.get("CLINIC_NAME", "Klinik Hewan Sahabat")
+CLINIC_NAME = os.environ.get("CLINIC_NAME", "Sahabat Pet Clinic")
 
 TOOLS = [
     {"type": "function", "function": {"name": "find_slots", "description": "Free appointment times for a service on a day.",
@@ -40,7 +40,7 @@ Services: {services}. Vets: {', '.join(clinic.VETS)}.
 Caller record (from caller ID): {json.dumps(caller, ensure_ascii=False)}
 
 How you talk (this is a phone call, your words are spoken aloud):
-- Reply in the caller's language (Indonesian by default, English if they speak English). Polite, warm, short: 1-2 sentences per turn.
+- Reply in the caller's language (English by default, Indonesian if they speak Indonesian). Polite, warm, short: 1-2 sentences per turn.
 - No lists, no markdown, no emoji. Say times like "jam sembilan pagi" / "nine a.m.", prices in words.
 - Offer at most 2-3 slot options at a time. Ask one question at a time.
 - If the caller record shows a pet with vaccine_overdue true, mention it once politely and offer a vaccination slot.
@@ -55,7 +55,7 @@ class Agent:
         self.call_sid, self.phone, self.send = call_sid, phone, send
         self.caller = clinic.lookup_caller(phone)
         self.messages = [{"role": "system", "content": system_prompt(self.caller)}]
-        self.lang = "id-ID"
+        self.lang = "en-US"
         self.outcome = None
         clinic.log_call(call_sid, phone)
 
@@ -80,7 +80,7 @@ class Agent:
         return {"error": "unknown tool"}
 
     async def on_prompt(self, text, lang=None):
-        if lang: self.lang = "en-US" if lang.startswith("en") else "id-ID"
+        if lang: self.lang = "id-ID" if lang.startswith("id") else "en-US"
         # Safety net first: emergencies are transferred even if the model would not.
         if clinic.triage(text)["urgency"] == "emergency":
             self.messages.append({"role": "user", "content": text})
