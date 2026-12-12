@@ -3,3 +3,4 @@
 *.db
 server.log
 __pycache__/
+notes/

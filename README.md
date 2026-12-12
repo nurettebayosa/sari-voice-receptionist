@@ -14,7 +14,7 @@ Sari answers that phone. Callers talk normally, in Indonesian or English, and Sa
 
 ```
 caller ──► Twilio number ──► POST /twiml ──► <Connect><ConversationRelay>
-                                                   │  (Deepgram STT, ElevenLabs TTS, id-ID + en-US)
+                                                   │  (Deepgram STT, Google Chirp 3 HD voice, en-US + id-ID)
                                                    ▼
                                        wss://…/ws  (FastAPI)
                                        Agent: LLM with tools ──► SQLite clinic schedule
@@ -36,7 +36,7 @@ cloudflared tunnel --url http://localhost:8000   # or ngrok
 
 Point your Twilio number's voice webhook to `https://<PUBLIC_HOST>/twiml` (HTTP POST) and call it.
 
-No phone handy? `python sim.py` lets you type to Sari over the same WebSocket protocol Twilio uses, and `python test_flow.py` runs scripted calls (booking, emergency, English).
+No phone number yet? Open `https://<PUBLIC_HOST>/call` to call Sari from the browser with the Twilio Voice SDK. Or `python sim.py` lets you type to Sari over the same WebSocket protocol Twilio uses, and `python test_flow.py` runs scripted calls (booking, emergency, English).
 
 ## License
 
