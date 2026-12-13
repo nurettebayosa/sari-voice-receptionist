@@ -40,7 +40,7 @@ No phone number yet? Open `https://<PUBLIC_HOST>/call` to call Sari from the bro
 
 ## Host it (free)
 
-`render.yaml` describes one free Render web service: connect the repo, enter the secrets in the dashboard, and the server uses Render's own hostname for the TwiML and WebSocket URLs. Free services sleep after 15 minutes idle, so point a free uptime ping (for example cron-job.org, every 10 minutes) at `/health`, which makes no model call. The demo clinic is seeded on start.
+`render.yaml` describes one free Render web service: connect the repo, enter the secrets in the dashboard, and the server uses Render's own hostname for the TwiML and WebSocket URLs. Free services sleep after 15 minutes idle, so `.github/workflows/keep-alive.yml` pings `/health` (no model call) every 10 minutes; change its URL to your own service. Set `TZ` to the clinic's time zone. The demo clinic is seeded on start.
 
 ## License
 

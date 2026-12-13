@@ -11,6 +11,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.8"
+      - key: TZ                      # the clinic's hours and "tomorrow" are in its own time zone
+        value: Asia/Jakarta
       - key: LLM_BASE_URL
         sync: false
       - key: LLM_MODEL
