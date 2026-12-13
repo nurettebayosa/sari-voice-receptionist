@@ -197,10 +197,15 @@ class Agent:
                         said += part
                         await self.say(part, last=False)
                 for tc in d.tool_calls or []:
-                    c = calls.setdefault(tc.index, {"id": "", "name": "", "args": ""})
+                    # Gemini sends index=None and one whole call per chunk; OpenAI sends an index and streams the arguments.
+                    key = tc.index if tc.index is not None else (tc.id or len(calls))
+                    c = calls.setdefault(key, {"id": "", "name": "", "args": "", "extra": None})
                     c["id"] = tc.id or c["id"]
                     if tc.function and tc.function.name: c["name"] = tc.function.name
                     if tc.function and tc.function.arguments: c["args"] += tc.function.arguments
+                    # Gemini 3 rejects the next turn unless each call's thought signature is sent back with it.
+                    extra = (getattr(tc, "model_extra", None) or {}).get("extra_content")
+                    if extra: c["extra"] = extra
             if buf.strip():
                 said += buf
                 await self.say(buf, last=not calls)
@@ -209,7 +214,8 @@ class Agent:
             msg = {"role": "assistant", "content": said or None}
             if calls:
                 msg["tool_calls"] = [{"id": c["id"] or f"call_{i}", "type": "function",
-                                      "function": {"name": c["name"], "arguments": c["args"] or "{}"}} for i, c in calls.items()]
+                                      "function": {"name": c["name"], "arguments": c["args"] or "{}"},
+                                      **({"extra_content": c["extra"]} if c["extra"] else {})} for i, c in calls.items()]
             self.messages.append(msg)
             if not calls:
                 # The model sometimes says goodbye without hanging up; close the call for it.
