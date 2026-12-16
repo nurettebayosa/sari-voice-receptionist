@@ -68,6 +68,9 @@ THANKS = re.compile(r"\b(makasih|terima kasih|thanks|thank you)\b")
 GOODBYE = re.compile(r"(sampai jumpa|goodbye|bye\b|have a (nice|good|great) day|semoga|sama-sama|terima kasih kembali|you're welcome)")
 # A booking, cancel or move happens only right after the caller said yes to the details read back to them.
 YES = re.compile(r"\b(iya|ya|yes|yep|yeah|betul|benar|bener|boleh|oke|ok|okay|sure|correct|right|silakan|jadi|setuju|confirm)\b")
+# "no, not right", "nggak jadi", "jangan dulu": any negation in the answer means no booking, even next to a yes.
+# A false refusal only makes Sari ask again; a false yes books the wrong slot.
+NO = re.compile(r"\b(no|not|nope|don'?t|cancel|wait|nggak|ngga|enggak|gak|ga|tidak|tak|bukan|jangan|batal|belum|tunggu)\b")
 GREETING_ID = "Kalau mau pakai bahasa Indonesia, bilang saja: Indonesia."
 
 
@@ -138,7 +141,7 @@ class Agent:
         asked = [m for m in self.messages[:self.messages.index(users[-1])] if m["role"] == "assistant" and m.get("content")] if users else []
         if not users or not asked: return False
         answer = users[-1]["content"].split("\n\n(caller is speaking")[0].lower()
-        return "?" in asked[-1]["content"] and bool(YES.search(answer))
+        return "?" in asked[-1]["content"] and bool(YES.search(answer)) and not NO.search(answer)
 
     def _run_tool(self, name, args):
         if name == "find_slots": return clinic.find_slots(**args)

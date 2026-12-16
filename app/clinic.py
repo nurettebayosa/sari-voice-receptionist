@@ -29,7 +29,28 @@ EMERGENCY = "|".join([
     # bloat, urinary blockage
     r"perut(nya)? (kembung|membesar|bengkak)", r"\bbloat",
     r"\b(tidak|ga|gak|nggak) bisa (pipis|kencing)", r"can'?t (pee|urinate)", r"straining to (pee|urinate)",
+    # choking
+    r"\bchok(e|es|ed|ing)\b", r"\b(tersedak|keselek|keselak)", r"stuck in (his|her|its|the) throat", r"nyangkut di tenggorok",
+    # more trauma: hit, run over, snake bite
+    r"\b(was|got|been|just) hit\b", r"\b(run|ran) over\b", r"\bdigigit ular", r"snake ?bite", r"bitten by a snake",
+    # heat
+    r"heat ?stroke", r"\bkepanasan", r"\boverheat(ed|ing)\b",
+    # a birth that is stuck
+    r"\b(melahirkan|lahiran|beranak)\b.{0,40}\b(tidak|ga|gak|nggak|belum) (juga )?(keluar|lahir)",
+    r"(giving birth|in labou?r|whelping).{0,40}(stuck|not coming|won'?t come|no (puppy|puppies|kitten|kittens))",
+    # toxins: grapes and raisins, xylitol, lilies for cats, antifreeze ("Lily" alone is often a pet's name)
+    r"\b(ate|eaten|eating|swallowed|makan|termakan|kemakan|ketelan|tertelan) (\w+ ){0,3}(grapes?|raisins?|anggur|kismis)\b",
+    r"\b(grapes?|raisins?|anggur|kismis)(nya)? (\w+ ){0,2}(dimakan|kemakan|termakan|ketelan|tertelan)",
+    r"\bxylitol", r"\bantifreeze", r"\b(ate|chewed|licked|eaten|makan|gigit|jilat|menjilat) (\w+ ){0,3}(lil(y|ies)|bunga lili)\b", r"lily pollen",
+    # not responding, fits, cannot stand
+    r"\bunresponsive", r"won'?t wake( up)?", r"\b(tidak|ga|gak|nggak) (bisa )?(di)?bangun(in|kan)?\b",
+    r"\b(had|having|has) a fit\b", r"can'?t (stand|get) up", r"\b(tidak|ga|gak|nggak) bisa berdiri",
 ])
+
+# "not bleeding", "nggak ada darah", "no vomiting blood": a negation up to two words before a bleeding or vomit
+# term is a reassurance, not a red flag.
+NEGATED = (r"\b(not|no|never|isn'?t|wasn'?t|nggak|ngga|gak|ga|tidak|tak|bukan|enggak)\s+(\w+\s+){0,1}"
+           r"(bleeding|berdarah|perdarahan|pendarahan|muntah darah|vomiting blood|darah(nya)?)\b")
 
 
 def db():
@@ -142,9 +163,17 @@ def find_slots(service, day, part_of_day=None):
 
 
 def book(phone, owner_name, pet_name, species, service, day, time):
-    d = parse_day(day)
-    start = dt.datetime.combine(d, dt.time.fromisoformat(time))
+    if service not in SERVICES:
+        return {"ok": False, "reason": "unknown service", "services": list(SERVICES)}
     m = SERVICES[service]["minutes"]
+    try:
+        d = parse_day(day)
+        start = dt.datetime.combine(d, dt.time.fromisoformat(time))
+    except (ValueError, TypeError):
+        return {"ok": False, "reason": "slot not available", "alternatives": []}
+    # Only a real opening slot in the future: never a Sunday, a lunch hour, after closing or in the past.
+    if d.weekday() == 6 or start not in _slots_for(d, m) or start <= dt.datetime.now():
+        return {"ok": False, "reason": "slot not available", "alternatives": find_slots(service, day).get("slots", [])[:3]}
     with db() as c:
         pet = c.execute("select id from pets where owner_phone=? and lower(name)=lower(?)", (phone, pet_name)).fetchone()
         if pet:
@@ -184,7 +213,10 @@ def reschedule(phone, appointment_id, day, time):
         p = c.execute("select * from pets where id=?", (a["pet_id"],)).fetchone()
         o = c.execute("select * from owners where phone=?", (phone,)).fetchone()
         c.execute("update appointments set status='moved' where id=?", (appointment_id,))
-    r = book(phone, o["name"], p["name"], p["species"], a["service"], day, time)
+    try:
+        r = book(phone, o["name"], p["name"], p["species"], a["service"], day, time)
+    except Exception:
+        r = {"ok": False, "reason": "could not move the appointment"}
     if not r["ok"]:
         with db() as c:
             c.execute("update appointments set status='booked' where id=?", (appointment_id,))
@@ -193,7 +225,8 @@ def reschedule(phone, appointment_id, day, time):
 
 def triage(description):
     """Rule-based safety net that runs before the LLM decides anything about symptoms."""
-    if re.search(EMERGENCY, (description or "").lower()):
+    text = re.sub(NEGATED, " ", (description or "").lower())
+    if re.search(EMERGENCY, text):
         return {"urgency": "emergency", "action": "transfer_to_on_call_vet"}
     return {"urgency": "routine", "action": "offer_checkup"}
 
