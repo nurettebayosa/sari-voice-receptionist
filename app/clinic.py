@@ -231,6 +231,12 @@ def triage(description):
     return {"urgency": "routine", "action": "offer_checkup"}
 
 
+def calls_today():
+    """Calls started today, for the daily cap."""
+    with db() as c:
+        return c.execute("select count(*) from calls where substr(started,1,10)=?", (dt.date.today().isoformat(),)).fetchone()[0]
+
+
 def log_call(call_sid, phone, outcome=None, transcript=None, ended=False):
     with db() as c:
         if not c.execute("select 1 from calls where call_sid=?", (call_sid,)).fetchone():

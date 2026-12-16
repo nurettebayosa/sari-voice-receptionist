@@ -249,8 +249,16 @@ class Agent:
                        if self.lang == "id-ID" else "Okay, this needs a vet right now. I'm connecting you to our on-call vet, please hold.")
         await self.end("transfer", reason)
 
+    async def time_limit(self, seconds):
+        """A demo call ends politely after a few minutes, so one caller cannot spend the whole trial credit."""
+        await asyncio.sleep(seconds)
+        if getattr(self, "ended", False): return
+        await self.say("Maaf, panggilan demo ini dibatasi beberapa menit. Terima kasih sudah menelepon, sampai jumpa."
+                       if self.lang == "id-ID" else "Sorry, demo calls are limited to a few minutes. Thanks for calling, goodbye.")
+        await self.end("hangup", "time limit")
+
     async def end(self, kind, reason=""):
-        self.committed = True
+        self.committed = self.ended = True
         # "end" hangs up at once, so let the last sentence finish playing first (about 14 characters a second).
         last = next((m.get("content") or "" for m in reversed(self.messages) if m["role"] == "assistant"), "")
         await asyncio.sleep(min(8, 1.5 + len(getattr(self, "_spoken_tail", "") or last) / 14))

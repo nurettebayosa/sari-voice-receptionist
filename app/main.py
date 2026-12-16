@@ -1,5 +1,5 @@
 """FastAPI server: TwiML webhook, ConversationRelay WebSocket, handoff action and a staff dashboard."""
-import json, os, html, time, hmac, hashlib, base64, secrets
+import asyncio, json, os, html, time, hmac, hashlib, base64, secrets
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, HTMLResponse, JSONResponse
 from . import clinic
@@ -22,6 +22,21 @@ VOICE_ID = os.environ.get("VOICE_ID", "id-ID-Chirp3-HD-Aoede")
 STT_EN = os.environ.get("STT_EN", "Deepgram:nova-3-general").split(":")
 STT_ID = os.environ.get("STT_ID", "Deepgram:nova-2-general").split(":")
 DEMO_CALLERS = {"budi": "+6281234567890"}               # a saved client from the demo data, to show caller recognition
+# Optional: the WebSocket accepts only calls that came through /twiml (an HMAC of the CallSid in the URL).
+WS_SECRET = os.environ.get("WS_SECRET", "")
+# Caps that protect the trial credit and the model's free tier.
+MAX_CALLS_PER_DAY = int(os.environ.get("MAX_CALLS_PER_DAY", "40"))
+MAX_CALL_SECONDS = int(os.environ.get("MAX_CALL_SECONDS", "360"))
+
+
+def ws_sig(call_sid):
+    return hmac.new(WS_SECRET.encode(), (call_sid or "").encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def mask(phone):
+    """The public dashboard shows only the last three digits of a number."""
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    return ("•••• " + digits[-3:]) if len(digits) > 3 else ("browser" if phone else "")
 app = FastAPI(title="Sari – voice receptionist")
 clinic.init()
 
@@ -66,10 +81,11 @@ async def incoming(request: Request):
     greet = GREETING
     form = await request.form()
     caller = DEMO_CALLERS.get(form.get("As", ""), "")
+    ws_url = f"wss://{PUBLIC_HOST}/ws" + (f"?sig={ws_sig(form.get('CallSid', ''))}" if WS_SECRET else "")
     param = f'<Parameter name="caller" value="{html.escape(caller)}"/>' if caller else ""
     return twiml(
         f'<Connect action="https://{PUBLIC_HOST}/handoff">'
-        f'<ConversationRelay url="wss://{PUBLIC_HOST}/ws" welcomeGreeting="{html.escape(greet)}" '
+        f'<ConversationRelay url="{html.escape(ws_url)}" welcomeGreeting="{html.escape(greet)}" '
         f'language="en-US" interruptible="any" ignoreBackchannel="true" '
         f'ttsProvider="{TTS_PROVIDER}" voice="{VOICE_EN}" '
         f'hints="vaccine,grooming,neuter,spay,Indonesian,bahasa Indonesia">'
@@ -103,9 +119,17 @@ async def ws(socket: WebSocket):
             t = msg.get("type")
             if debug and t != "setup": print("<-", json.dumps(msg, ensure_ascii=False)[:200])
             if t == "setup":
+                if WS_SECRET and not hmac.compare_digest(socket.query_params.get("sig", ""), ws_sig(msg.get("callSid", ""))):
+                    await socket.close(code=1008)
+                    return
                 caller = (msg.get("customParameters") or {}).get("caller") or msg.get("from", "")
+                if clinic.calls_today() >= MAX_CALLS_PER_DAY:
+                    await send({"type": "text", "token": "Sorry, this demo line has taken all its calls for today. Please try again tomorrow.", "last": True})
+                    await send({"type": "end", "handoffData": json.dumps({"reasonCode": "daily-cap"})})
+                    continue
                 agent = Agent(msg.get("callSid", "sim"), caller, send)
                 await agent.greet(GREETING)
+                limit = asyncio.create_task(agent.time_limit(MAX_CALL_SECONDS))
             elif t == "prompt" and agent and msg.get("last", True):
                 agent.hear(msg.get("voicePrompt", ""))
             elif t == "interrupt" and agent:
@@ -117,6 +141,7 @@ async def ws(socket: WebSocket):
             elif t == "error":
                 print("ConversationRelay error:", msg.get("description"))
     except WebSocketDisconnect:
+        if 'limit' in locals(): limit.cancel()
         if agent:
             if agent.task and not agent.task.done(): agent.task.cancel()
             clinic.log_call(agent.call_sid, agent.phone, agent.outcome, agent.transcript(), ended=True)
@@ -136,6 +161,8 @@ def today():
             "from appointments a join pets p on p.id=a.pet_id left join owners o on o.phone=a.owner_phone "
             "order by a.start desc limit 50")]
         calls = [dict(r) for r in c.execute("select call_sid, phone, started, ended, outcome, transcript from calls order by started desc limit 20")]
+    for a in appts: a["owner_phone"] = mask(a["owner_phone"])
+    for k in calls: k["phone"] = mask(k["phone"])
     return JSONResponse({"appointments": appts, "calls": calls})
 
 
