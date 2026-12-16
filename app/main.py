@@ -1,5 +1,5 @@
 """FastAPI server: TwiML webhook, ConversationRelay WebSocket, handoff action and a staff dashboard."""
-import asyncio, json, os, html, time, hmac, hashlib, base64, secrets
+import asyncio, datetime as dt, json, os, html, time, hmac, hashlib, base64, secrets
 from urllib.parse import urlencode
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, HTMLResponse, JSONResponse
@@ -167,7 +167,8 @@ async def ws(socket: WebSocket):
         if 'limit' in locals(): limit.cancel()
         if agent:
             if agent.task and not agent.task.done(): agent.task.cancel()
-            clinic.log_call(agent.call_sid, agent.phone, agent.outcome, agent.transcript(), ended=True)
+            if not getattr(agent, "ended", False): agent.ev("end", kind="caller hung up")
+            agent.save(ended=True)
 
 
 @app.get("/health")
@@ -183,10 +184,13 @@ def today():
             "select a.id, a.start, a.service, a.vet, a.status, p.name pet, p.species, o.name owner, a.owner_phone "
             "from appointments a join pets p on p.id=a.pet_id left join owners o on o.phone=a.owner_phone "
             "order by a.start desc limit 50")]
-        calls = [dict(r) for r in c.execute("select call_sid, phone, started, ended, outcome, transcript from calls order by started desc limit 20")]
+        calls = [dict(r) for r in c.execute("select call_sid, phone, started, ended, outcome, transcript, events from calls order by started desc limit 20")]
     for a in appts: a["owner_phone"] = mask(a["owner_phone"])
-    for k in calls: k["phone"] = mask(k["phone"])
-    return JSONResponse({"appointments": appts, "calls": calls})
+    for k in calls:
+        k["phone"] = mask(k["phone"])
+        k.pop("call_sid", None)  # Twilio's id is not for the public page
+    return JSONResponse({"appointments": appts, "calls": calls, "now": dt.datetime.now().isoformat(timespec="seconds"),
+                         "clinic": CLINIC_NAME, "vets": clinic.VETS, "hours": clinic.OPEN_HOURS})
 
 
 @app.get("/", response_class=HTMLResponse)

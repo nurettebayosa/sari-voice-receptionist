@@ -1,36 +1,53 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Call Sari</title>
 <style>
-body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f6f4ef;color:#1d1d1b;display:grid;place-items:center;min-height:100vh}
-main{background:#fff;border:1px solid #e4dfd3;border-radius:12px;padding:28px;width:min(420px,calc(100vw - 32px))}
-h1{font-size:22px;margin:0 0 4px}p{margin:0 0 16px;color:#555}
-label{display:block;font-size:14px;margin:0 0 6px}select,button{font:inherit;width:100%;padding:12px;border-radius:8px}
-select{border:1px solid #cfc8b8;margin-bottom:16px;background:#fff}
-button{border:0;background:#1f6b4f;color:#fff;cursor:pointer}button.hang{background:#b3402e}button:disabled{opacity:.5;cursor:default}
-button:focus-visible,select:focus-visible{outline:2px solid #1d1d1b;outline-offset:2px}
-#status{margin-top:14px;font-size:14px;min-height:1.5em}
+:root{--bg:#f4f2ec;--line:#e2ddd2;--ink:#1c1d1a;--muted:#585b55;--soft:#eeebe3;--red:#b3261e}
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:var(--bg);color:var(--ink);display:grid;place-items:center;min-height:100vh;padding:16px}
+main{background:#fff;border:1px solid var(--line);border-radius:14px;padding:28px;width:min(460px,100%)}
+h1{font-size:26px;line-height:1.15;margin:0 0 6px}
+p{margin:0 0 16px;color:var(--muted)}
+label{display:block;font-size:14px;font-weight:600;margin:0 0 6px}
+select,input,button{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:10px}
+select,input{border:1px solid #c9c3b6;background:#fff;color:var(--ink);margin-bottom:16px}
+button{border:0;background:var(--ink);color:#fff;cursor:pointer;font-weight:600}
+button.hang{background:var(--red)}button:disabled{opacity:.55;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#status{margin-top:14px;font-size:15px;min-height:1.5em}
+.try{margin:20px 0 0;padding:14px 16px;background:var(--soft);border-radius:10px;font-size:15px}
+.try b{display:block;margin-bottom:4px}
+.try ol{margin:0;padding-left:20px}
+.desk{display:inline-block;margin-top:16px;color:var(--ink);font-weight:600;min-height:24px}
 </style></head><body>
 <main>
 <h1>Call Sari</h1>
-<p>The clinic's voice receptionist. Speak Indonesian or English; your browser asks for the microphone.</p>
+<p>The demo clinic's phone receptionist. Speak English or Indonesian; your browser will ask for the microphone. Calls are limited to six minutes.</p>
+<div id="keybox" hidden><label for="key">Demo access key</label><input id="key" autocomplete="off" spellcheck="false" placeholder="From the project's testing instructions"></div>
 <label for="as">Call as</label>
 <select id="as"><option value="">A new caller</option><option value="budi">Pak Budi, a saved client with two pets</option></select>
-<button id="go">Call</button>
+<button id="go" type="button">Call</button>
 <div id="status" role="status" aria-live="polite"></div>
+<div class="try"><b>Things to try</b><ol>
+<li>Say “English”, then ask to book a vaccination for your dog tomorrow morning.</li>
+<li>Talk over her while she reads the times out.</li>
+<li>Before you confirm, say “wait, he just collapsed”.</li></ol></div>
+<a class="desk" href="/" target="_blank" rel="noopener">Watch the call on the front desk, turn by turn</a>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2/dist/twilio.min.js"></script>
 <script>
 const go = document.getElementById('go'), status = document.getElementById('status');
+const urlKey = new URLSearchParams(location.search).get('key') || '';
+if (!urlKey) document.getElementById('keybox').hidden = false;
 let call = null;
 const say = t => status.textContent = t;
 go.onclick = async () => {
   if (call) { call.disconnect(); return; }
   go.disabled = true; say('Connecting…');
   try {
-    const key = new URLSearchParams(location.search).get('key') || '';
+    const key = urlKey || document.getElementById('key').value.trim();
     const r = await fetch('/token?key=' + encodeURIComponent(key));
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'Could not get a call token');
+    if (!r.ok) throw new Error(r.status === 403 ? 'That access key is not right. It is in the project\'s testing instructions.' : (d.error || 'Could not get a call token'));
     const device = new Twilio.Device(d.token, { codecPreferences: ['opus', 'pcmu'] });
     call = await device.connect({ params: { As: document.getElementById('as').value } });
     call.on('accept', () => { say('Connected. Say hello to Sari.'); go.textContent = 'Hang up'; go.className = 'hang'; go.disabled = false; });

@@ -1,10 +1,5 @@
 """Clinic data and the actions the voice agent can take (SQLite, no external services)."""
-import sqlite3, os, time, datetime as dt, json, re
-
-# The clinic keeps Jakarta hours wherever the server runs (Render boots in UTC if TZ is missing).
-os.environ.setdefault("TZ", "Asia/Jakarta")
-if hasattr(time, "tzset"):
-    time.tzset()
+import sqlite3, os, datetime as dt, json, re
 
 DB = os.environ.get("CLINIC_DB", os.path.join(os.path.dirname(__file__), "..", "clinic.db"))
 OPEN_HOURS = [(9, 12), (13, 17)]          # clinic hours, 30-minute slots
@@ -74,8 +69,10 @@ def init(seed=True):
             service text, vet text, start text, minutes int, status text default 'booked', created text,
             source text default 'phone');
         create table if not exists calls(id integer primary key, call_sid text, phone text, started text,
-            ended text, outcome text, transcript text);
+            ended text, outcome text, transcript text, events text);
         """)
+        if "events" not in [r[1] for r in c.execute("pragma table_info(calls)")]:
+            c.execute("alter table calls add column events text")  # databases made before the live timeline
         if seed and not c.execute("select 1 from owners").fetchone():
             c.execute("insert into owners values(?,?)", ("+6281234567890", "Budi"))
             c.executemany("insert into pets(owner_phone,name,species,last_vaccine) values(?,?,?,?)", [
@@ -231,8 +228,9 @@ def reschedule(phone, appointment_id, day, time):
 def triage(description):
     """Rule-based safety net that runs before the LLM decides anything about symptoms."""
     text = re.sub(NEGATED, " ", (description or "").lower())
-    if re.search(EMERGENCY, text):
-        return {"urgency": "emergency", "action": "transfer_to_on_call_vet"}
+    m = re.search(EMERGENCY, text)
+    if m:
+        return {"urgency": "emergency", "action": "transfer_to_on_call_vet", "matched": m.group(0).strip()}
     return {"urgency": "routine", "action": "offer_checkup"}
 
 
@@ -242,11 +240,14 @@ def calls_today():
         return c.execute("select count(*) from calls where substr(started,1,10)=?", (dt.date.today().isoformat(),)).fetchone()[0]
 
 
-def log_call(call_sid, phone, outcome=None, transcript=None, ended=False):
+def log_call(call_sid, phone, outcome=None, transcript=None, ended=False, events=None):
+    """Called when a call starts, after every turn (so the front desk sees it live) and when it ends."""
     with db() as c:
         if not c.execute("select 1 from calls where call_sid=?", (call_sid,)).fetchone():
             c.execute("insert into calls(call_sid,phone,started) values(?,?,?)", (call_sid, phone, dt.datetime.now().isoformat()))
-        if outcome or transcript or ended:
-            c.execute("update calls set outcome=coalesce(?,outcome), transcript=coalesce(?,transcript), ended=? where call_sid=?",
+        if outcome or transcript or ended or events:
+            c.execute("update calls set outcome=coalesce(?,outcome), transcript=coalesce(?,transcript), ended=coalesce(ended,?),"
+                      " events=coalesce(?,events) where call_sid=?",
                       (outcome, json.dumps(transcript, ensure_ascii=False) if transcript else None,
-                       dt.datetime.now().isoformat() if ended else None, call_sid))
+                       dt.datetime.now().isoformat() if ended else None,
+                       json.dumps(events, ensure_ascii=False) if events else None, call_sid))

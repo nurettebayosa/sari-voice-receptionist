@@ -87,6 +87,18 @@ def detect_lang(text, current):
     return current
 
 
+def tool_note(name, r):
+    """A short, human line for the front desk about what a tool call returned."""
+    if r.get("error"): return str(r["error"])[:90]
+    if name == "find_slots":
+        n = len(r.get("slots", []))
+        return f"{n} free slot{'s' if n != 1 else ''}" + (f", first {r['slots'][0]}" if n else "")
+    if name in ("book", "reschedule") and r.get("ok"): return f"appointment #{r.get('appointment_id')}"
+    if name == "cancel" and r.get("ok"): return "cancelled"
+    if r.get("ok") is False: return str(r.get("reason") or "not done")[:90]
+    return ""
+
+
 class Agent:
     def __init__(self, call_sid, phone, send):
         self.call_sid, self.phone, self.send = call_sid, phone, send
@@ -96,13 +108,22 @@ class Agent:
         self.outcome = None
         self.task = self.prev = None
         self.snap, self.pending, self.heard_at, self.committed = None, "", 0.0, False
+        self.t0, self.events, self.turn_ms = time.monotonic(), [], None
         clinic.log_call(call_sid, phone)
+
+    def ev(self, what, **kw):
+        """One line of the live timeline on the front-desk page (seconds since the call started)."""
+        self.events.append({"k": what, "t": round(time.monotonic() - self.t0, 1), **kw})
+
+    def save(self, ended=False):
+        clinic.log_call(self.call_sid, self.phone, self.outcome, self.transcript(), ended=ended, events=self.events)
 
     def hear(self, text):
         """Speech recognition can cut one sentence into several prompts ("Udah?" / "Itu aja." / "Makasih.").
         A prompt that arrives while the last one is still being answered joins it, and the answer starts again,
         unless that answer already changed something (a booking) or the caller paused for a while."""
         now = time.monotonic()
+        self.ev("caller", text=text)
         running = self.task is not None and not self.task.done()
         if running and not self.committed and now - self.heard_at < 4:
             self.task.cancel()
@@ -119,7 +140,10 @@ class Agent:
             except BaseException: pass
         await asyncio.sleep(0.3)  # a short wait catches most split sentences before any word is spoken
         self.snap, self.committed = len(self.messages), False
-        await self.on_prompt(text)
+        try:
+            await self.on_prompt(text)
+        finally:
+            if not getattr(self, "ended", False): self.save()
 
     async def greet(self, english_greeting):
         """The English welcome is spoken by ConversationRelay; the Indonesian offer follows in the Indonesian voice."""
@@ -127,12 +151,16 @@ class Agent:
         await self.say(GREETING_ID)
         self.lang = "en-US"
         self.messages.append({"role": "assistant", "content": f"{english_greeting} {GREETING_ID}"})
+        self.ev("sari", text=f"{english_greeting} {GREETING_ID}")
+        self.save()
 
     async def say(self, text, last=True):
         text = re.sub(r"([.!?])[.!?…]+", lambda m: m.group(1), text)  # models sometimes trail "?....."
         self._spoken_tail = text if text.strip() else getattr(self, "_spoken_tail", "")
-        if getattr(self, "_t0", None):
-            print(f"first words after {time.monotonic() - self._t0:.1f}s"); self._t0 = None
+        if getattr(self, "_t0", None) and text.strip():
+            # From the moment the caller's words reached us to the moment Sari's first words leave for the voice.
+            self.turn_ms = int((time.monotonic() - self.heard_at) * 1000)
+            print(f"first words after {self.turn_ms} ms"); self._t0 = None
         await self.send({"type": "text", "token": text, "last": last, "lang": self.lang})
 
     def _confirmed(self):
@@ -170,14 +198,17 @@ class Agent:
         return None
 
     async def on_prompt(self, text, lang=None):
-        self._t0 = time.monotonic()
+        self._t0, self.turn_ms = time.monotonic(), None
         guess = detect_lang(text, self.lang)
         if guess != self.lang:
             self.lang = guess
+            self.ev("lang", to=guess)
             # Move speech recognition and the voice to the caller's language (configured in <Language> elements).
             await self.send({"type": "language", "ttsLanguage": guess, "transcriptionLanguage": guess})
         # Safety net first: emergencies are transferred even if the model would not.
-        if clinic.triage(text)["urgency"] == "emergency":
+        tri = clinic.triage(text)
+        if tri["urgency"] == "emergency":
+            self.ev("rule", matched=tri["matched"])
             self.messages.append({"role": "user", "content": text})
             return await self.transfer("emergency: " + text)
         lang_name = "English" if self.lang == "en-US" else "Indonesian"
@@ -222,6 +253,7 @@ class Agent:
                 await self.say(buf, last=not calls)
             elif said and not calls:
                 await self.say("", last=True)
+            if said.strip(): self.ev("sari", text=said.strip(), ms=self.turn_ms)
             msg = {"role": "assistant", "content": said or None}
             if calls:
                 msg["tool_calls"] = [{"id": c["id"] or f"call_{i}", "type": "function",
@@ -251,11 +283,13 @@ class Agent:
                     result = self._run_tool(c["name"], args)
                 except Exception as e:
                     result = {"error": str(e)}
+                self.ev("tool", name=c["name"], args=args, ok=bool(result.get("ok", "error" not in result)), note=tool_note(c["name"], result))
                 self.messages.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}",
                                       "content": json.dumps(result, ensure_ascii=False)})
 
     async def transfer(self, reason):
         self.outcome = "transferred: " + reason[:120]
+        self.ev("transfer", reason=reason[:160])
         await self.say("Baik, ini perlu ditangani dokter sekarang. Saya sambungkan ke dokter jaga, mohon tunggu sebentar ya."
                        if self.lang == "id-ID" else "Okay, this needs a vet right now. I'm connecting you to our on-call vet, please hold.")
         await self.end("transfer", reason)
@@ -265,6 +299,7 @@ class Agent:
         if self.task is not None and not self.task.done() and not self.committed:
             self.task.cancel()
         note = (heard or "").strip() + " …(interrupted)"
+        self.ev("interrupt", heard=(heard or "").strip())
         last = self.messages[-1] if self.messages else None
         if last and last["role"] == "user":
             # The reply in progress was never stored: store the part the caller heard.
@@ -288,7 +323,8 @@ class Agent:
         # "end" hangs up at once, so let the last sentence finish playing first (about 14 characters a second).
         last = next((m.get("content") or "" for m in reversed(self.messages) if m["role"] == "assistant"), "")
         await asyncio.sleep(min(8, 1.5 + len(getattr(self, "_spoken_tail", "") or last) / 14))
-        clinic.log_call(self.call_sid, self.phone, self.outcome, self.transcript(), ended=True)
+        self.ev("end", kind=kind)
+        self.save(ended=True)
         await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": kind, "reason": reason, "lang": self.lang})})
 
     def transcript(self):

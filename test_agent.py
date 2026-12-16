@@ -48,8 +48,39 @@ async def run():
     check("memory holds only what was heard", last["role"] == "assistant" and last["content"].startswith("We have nine, nine") and "many more" not in last["content"])
     check("the earlier reply is untouched", any("Monday works" in (m.get("content") or "") for m in a.messages[:before]))
 
+    # 3. The front desk sees each turn live: what the caller said, the tool Sari used and what it returned,
+    #    her reply with its first-words time, and an emergency rule that skips the model.
+    from types import SimpleNamespace as N
+    def tool_chunk():
+        f = N(name="find_slots", arguments='{"service": "vaccine", "day": "tomorrow"}')
+        return N(choices=[N(delta=N(content=None, tool_calls=[N(index=0, id="c1", function=f, model_extra={})]))])
+    rounds = iter([[tool_chunk()], [chunk("Tomorrow we have nine and nine thirty. Which suits you? ")]])
+    async def gen(items):
+        for it in items: yield it
+    async def open_tools(): return gen(next(rounds))
+    b = Agent("CA2", "+6281222222222", send)
+    b.lang = "en-US"; b.open_stream = open_tools
+    b.hear("Can Milo get his vaccine tomorrow?")
+    await b.task
+    kinds = [e["k"] for e in b.events]
+    tool = next((e for e in b.events if e["k"] == "tool"), {})
+    reply = next((e for e in b.events if e["k"] == "sari"), {})
+    check("timeline order: caller, tool, Sari", kinds[:3] == ["caller", "tool", "sari"])
+    check("tool line says what came back", tool.get("name") == "find_slots" and "free slot" in tool.get("note", ""))
+    check("reply carries its first-words time", isinstance(reply.get("ms"), int) and reply["ms"] >= 300)
+    row = clinic.db().execute("select events, ended from calls where call_sid='CA2'").fetchone()
+    check("saved after the turn, while the call is still on", row[0] and '"find_slots"' in row[0] and row[1] is None)
+    sent.clear()
+    b.hear("Oh no, he is choking on a bone")
+    await b.task
+    rule = next((e for e in b.events if e["k"] == "rule"), {})
+    check("emergency rule fired before the model", rule.get("matched", "").startswith("choking") and b.outcome.startswith("transferred"))
+    ended = clinic.db().execute("select ended from calls where call_sid='CA2'").fetchone()[0]
+    b.save()  # a late save must not reopen a call that has ended
+    check("an ended call stays ended", ended and clinic.db().execute("select ended from calls where call_sid='CA2'").fetchone()[0] == ended)
+
 asyncio.run(run())
-total = 6
+total = 12
 for b in bad: print("WRONG:", b)
 print(f"{total - len(bad)}/{total} right")
 raise SystemExit(1 if bad else 0)

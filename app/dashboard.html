@@ -1,31 +1,149 @@
-<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sari · front desk</title>
+<meta name="description" content="The front desk of a demo vet clinic: every call Sari answers, turn by turn, and the appointments she books.">
 <style>
-body{font:15px/1.5 system-ui,sans-serif;margin:0;background:#f6f4ef;color:#1d1d1b}
-header{padding:20px 24px;border-bottom:1px solid #ddd8cc}h1{margin:0;font-size:20px}
-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:24px;padding:24px}
-section{background:#fff;border:1px solid #e4dfd3;border-radius:10px;padding:16px}
-h2{font-size:15px;margin:0 0 12px}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 4px;border-bottom:1px solid #eee;font-size:14px}
-.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:#eef3e8}.tag.transferred{background:#fde5e1}
-details{border-bottom:1px solid #eee;padding:8px 0}summary{cursor:pointer}.t{font-size:13px;color:#555;margin:4px 0}
+:root{--bg:#f4f2ec;--card:#fff;--line:#e2ddd2;--ink:#1c1d1a;--muted:#585b55;--soft:#eeebe3;--red:#b3261e;--red-bg:#fcebe9;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+a{color:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding:28px 24px 48px}
+header{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between;padding-bottom:24px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:32px;line-height:1.1;letter-spacing:-.01em;font-weight:700}
+.lede{margin:8px 0 0;color:var(--muted);max-width:52ch}
+.call-btn{display:inline-flex;align-items:center;gap:10px;min-height:48px;padding:0 20px;border-radius:999px;background:var(--ink);color:#fff;text-decoration:none;font-weight:600}
+.call-btn svg{width:18px;height:18px}
+.call-btn:focus-visible,summary:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:24px 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.stat b{display:block;font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums;font-weight:700}
+.stat span{color:var(--muted);font-size:14px}
+.stat.alert b{color:var(--red)}
+.grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:24px;align-items:start}
+h2{font-size:20px;margin:0 0 4px;font-weight:700}
+.sub{color:var(--muted);font-size:14px;margin:0 0 16px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.call{border-top:1px solid var(--line)}
+.call:first-of-type{border-top:0}
+summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:14px 2px;min-height:48px;border-radius:8px}
+summary::-webkit-details-marker{display:none}
+.who{font-weight:600}
+.when{font:13px var(--mono);color:var(--muted)}
+.chev{width:16px;height:16px;transition:transform .15s}
+details[open] .chev{transform:rotate(90deg)}
+.pill{justify-self:end;font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;background:var(--soft);white-space:nowrap}
+.pill.emergency{background:var(--red);color:#fff}
+.pill.live{background:var(--ink);color:#fff}
+.pill.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#fff;margin-right:7px;vertical-align:1px;animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+.line{position:relative;margin:2px 0 16px 7px;padding-left:22px;border-left:2px solid var(--line)}
+.ev{position:relative;padding:8px 0}
+.ev::before{content:"";position:absolute;left:-28px;top:15px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2px solid var(--muted)}
+.ev .meta{font:12px var(--mono);color:var(--muted)}
+.ev p{margin:2px 0 0;max-width:68ch}
+.ev.caller p{font-weight:600}
+.ev.caller::before{background:var(--ink);border-color:var(--ink)}
+.ev.tool p,.ev.lang p,.ev.interrupt p,.ev.end p{color:var(--muted);font-size:15px}
+.ev.tool code{font:13px var(--mono);background:var(--soft);padding:1px 6px;border-radius:5px;color:var(--ink)}
+.ev.tool.fail code{text-decoration:line-through}
+.ev.rule,.ev.transfer{margin:6px 0;padding:10px 12px;background:var(--red-bg);border-radius:10px}
+.ev.rule::before,.ev.transfer::before{background:var(--red);border-color:var(--red);left:-28px}
+.ev.rule p,.ev.transfer p{color:var(--red);font-weight:600}
+.ms{font:12px var(--mono);color:var(--muted);margin-left:6px;white-space:nowrap}
+.empty{color:var(--muted);margin:8px 0}
+.day{margin:0 0 18px}
+.day h3{font-size:14px;margin:0 0 8px;color:var(--muted);font-weight:600}
+.appt{display:grid;grid-template-columns:3.6em minmax(0,1fr);gap:2px 12px;padding:10px 0;border-top:1px solid var(--line)}
+.appt time{font:14px var(--mono);font-variant-numeric:tabular-nums;padding-top:2px}
+.appt b{font-weight:600}
+.appt span{color:var(--muted);font-size:14px;grid-column:2}
+.appt.cancelled b{text-decoration:line-through;color:var(--muted)}
+.hours{color:var(--muted);font-size:14px;margin:12px 0 0}
+footer{margin-top:28px;color:var(--muted);font-size:14px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media (max-width:900px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:520px){.wrap{padding:20px 16px 40px}h1{font-size:26px}.stat b{font-size:24px}.panel{padding:16px}
+ summary{grid-template-columns:auto minmax(0,1fr)}.pill{grid-column:2;justify-self:start}.line{margin-left:4px;padding-left:18px}.ev::before{left:-24px}.ev.rule::before,.ev.transfer::before{left:-24px}}
+@media (prefers-reduced-motion:reduce){.pill.live::before{animation:none}.chev{transition:none}}
 </style></head><body>
-<header><h1>Sari · resepsionis telepon</h1><div id="sub" class="t"></div></header>
-<main><section><h2>Janji temu</h2><table id="ap"><tr><th>Waktu</th><th>Hewan</th><th>Layanan</th><th>Dokter</th><th>Status</th></tr></table></section>
-<section><h2>Panggilan terakhir</h2><div id="calls"></div></section></main>
+<div class="wrap">
+<header>
+ <div><h1 id="clinic">Front desk</h1>
+ <p class="lede">Sari answers this demo clinic's phone. Each call appears here as it happens: what the caller said, what Sari checked, and what she booked. Caller numbers show only their last three digits.</p></div>
+ <a class="call-btn" href="/call"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h3l2 5-2.5 1.5a11 11 0 0 0 6 6L15 14l5 2v3a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>Call Sari from your browser</a>
+</header>
+<section class="stats" aria-label="Today at the clinic">
+ <div class="stat"><b id="s-calls">0</b><span>calls today</span></div>
+ <div class="stat"><b id="s-booked">0</b><span>bookings and changes by phone</span></div>
+ <div class="stat alert"><b id="s-vet">0</b><span>sent straight to the vet</span></div>
+ <div class="stat"><b id="s-ms">–</b><span>median time to Sari's first words</span></div>
+</section>
+<div class="grid">
+ <section class="panel" aria-labelledby="calls-h"><h2 id="calls-h">Calls</h2><p class="sub" id="calls-sub">Newest first. Open a call to see it turn by turn.</p><div id="calls" aria-live="polite"></div></section>
+ <section class="panel" aria-labelledby="book-h"><h2 id="book-h">Appointment book</h2><p class="sub">Booked, moved and cancelled by Sari on the phone.</p><div id="book"></div><p class="hours" id="hours"></p></section>
+</div>
+<footer>Updates every 3 seconds. Times are the clinic's own (Jakarta). The first-words time runs from the moment the caller's words reach Sari's server to the moment her first sentence leaves it for the voice. <span id="upd"></span></footer>
+</div>
 <script>
+let lastSig="";
+const $=id=>document.getElementById(id), open=new Set(), esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const hm=iso=>iso?iso.slice(11,16):"", ymd=iso=>iso?iso.slice(0,10):"";
+const dayName=(d,today)=>{const t=new Date(today+"T00:00:00"),x=new Date(d+"T00:00:00"),n=Math.round((x-t)/864e5);
+ if(n===0)return"Today";if(n===1)return"Tomorrow";if(n===-1)return"Yesterday";return x.toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})};
+const mmss=s=>{s=Math.max(0,Math.round(s));return`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`};
+const SVC={checkup:"Check-up",vaccine:"Vaccination",grooming:"Grooming",sterilization:"Spay / neuter"};
+const TOOL={find_slots:"Looked up free times",book:"Booked",reschedule:"Moved a booking",cancel:"Cancelled a booking",lookup:"Looked up the caller"};
+function status(k,now){
+ const o=k.outcome||"";
+ if(o.startsWith("transferred"))return["Sent to the vet","emergency"];
+ if(!k.ended)return (Date.parse(now)-Date.parse(k.started))<15*60e3?["On the line","live"]:["Line dropped",""];
+ if(o.startsWith("booked"))return["Booked",""];if(o.startsWith("rescheduled"))return["Moved",""];if(o.startsWith("cancelled"))return["Cancelled",""];
+ return["Ended",""]}
+function evHtml(e){
+ const t=`<span class="meta">${mmss(e.t)}</span>`;
+ switch(e.k){
+  case"caller":return`<div class="ev caller">${t}<p>“${esc(e.text)}”</p></div>`;
+  case"sari":return`<div class="ev sari">${t}${e.ms!=null?`<span class="ms">first words ${e.ms} ms</span>`:""}<p>Sari: ${esc(e.text)}</p></div>`;
+  case"tool":{const a=Object.entries(e.args||{}).map(([k,v])=>`${k}=${v}`).join(", ");
+   return`<div class="ev tool${e.ok?"":" fail"}">${t}<p>${esc(TOOL[e.name]||e.name)} <code>${esc(e.name)}(${esc(a)})</code>${e.note?` → ${esc(e.note)}`:""}</p></div>`}
+  case"rule":return`<div class="ev rule">${t}<p>Emergency rule matched “${esc(e.matched)}”. The language model was skipped.</p></div>`;
+  case"transfer":return`<div class="ev transfer">${t}<p>Handed to the on-call vet with the reason.</p></div>`;
+  case"lang":return`<div class="ev lang">${t}<p>Switched speech and voice to ${e.to==="id-ID"?"Indonesian":"English"}.</p></div>`;
+  case"interrupt":return`<div class="ev interrupt">${t}<p>The caller talked over Sari${e.heard?` after “${esc(e.heard)}”`:""}; she stopped.</p></div>`;
+  case"end":return`<div class="ev end">${t}<p>${e.kind==="caller hung up"?"The caller hung up.":e.kind==="transfer"?"Call passed on.":"Sari ended the call."}</p></div>`;
+ }return""}
+function oldTurns(k){try{return JSON.parse(k.transcript||"[]").map(m=>m.role==="user"?`<div class="ev caller"><p>“${esc(m.text)}”</p></div>`:`<div class="ev sari"><p>Sari: ${esc(m.text)}</p></div>`).join("")}catch{return""}}
 async function load(){
- const d=await (await fetch('/api/today')).json();
- const ap=document.getElementById('ap'); ap.querySelectorAll('tr+tr').forEach(r=>r.remove());
- for(const a of d.appointments){const r=ap.insertRow();
-  [new Date(a.start).toLocaleString('id-ID',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}),
-   `${a.pet} (${a.species})`,a.service,a.vet,a.status].forEach(v=>r.insertCell().textContent=v)}
- const c=document.getElementById('calls'); c.innerHTML='';
- for(const k of d.calls){const el=document.createElement('details');
-  const s=document.createElement('summary'); s.textContent=`${k.phone} · ${new Date(k.started).toLocaleTimeString('id-ID')} `;
-  const tag=document.createElement('span'); tag.className='tag '+((k.outcome||'').split(':')[0]); tag.textContent=k.outcome||'in progress'; s.append(tag); el.append(s);
-  for(const m of JSON.parse(k.transcript||'[]')){const p=document.createElement('div');p.className='t';p.textContent=(m.role=='user'?'Penelepon: ':'Sari: ')+m.text;el.append(p)}
-  c.append(el)}
- document.getElementById('sub').textContent='Diperbarui '+new Date().toLocaleTimeString('id-ID');
+ let d;try{d=await(await fetch("/api/today",{cache:"no-store"})).json()}catch{$("upd").textContent="Could not reach the server; trying again.";return}
+ const today=ymd(d.now);
+ $("upd").textContent="Last update "+new Date().toLocaleTimeString("en-GB")+".";
+ const sig=JSON.stringify([d.calls,d.appointments,today]);
+ if(sig===lastSig)return; lastSig=sig;  // redraw only when something changed, so focus and open calls stay put
+ if(d.clinic)$("clinic").textContent=d.clinic+" · front desk";
+ const calls=d.calls.map(k=>({...k,ev:(()=>{try{return JSON.parse(k.events||"[]")}catch{return[]}})()}));
+ const todays=calls.filter(k=>ymd(k.started)===today);
+ $("s-calls").textContent=todays.length;
+ $("s-booked").textContent=todays.filter(k=>/^(booked|rescheduled|cancelled)/.test(k.outcome||"")).length;
+ $("s-vet").textContent=todays.filter(k=>(k.outcome||"").startsWith("transferred")).length;
+ const ms=calls.flatMap(k=>k.ev.filter(e=>e.k==="sari"&&e.ms!=null).map(e=>e.ms)).sort((a,b)=>a-b);
+ $("s-ms").textContent=ms.length?(ms[Math.floor(ms.length/2)]/1000).toFixed(1)+" s":"–";
+ if(!calls.length)$("calls").innerHTML=`<p class="empty">No calls yet. Use the button above to call Sari from this browser.</p>`;
+ else{
+  if(!open.size&&calls[0])open.add(calls[0].started);
+  $("calls").innerHTML=calls.map(k=>{const[label,cls]=status(k,d.now),key=k.started;
+   const body=k.ev.length?k.ev.map(evHtml).join(""):oldTurns(k)||`<p class="empty">Nothing said yet.</p>`;
+   return`<details class="call" data-k="${esc(key)}"${open.has(key)?" open":""}><summary>
+    <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+    <span><span class="who">${esc(k.phone||"Unknown caller")}</span> <span class="when">${dayName(ymd(k.started),today)==="Today"?"":dayName(ymd(k.started),today)+" "}${hm(k.started)}</span></span>
+    <span class="pill ${cls}">${label}</span></summary><div class="line">${body}</div></details>`}).join("");
+  document.querySelectorAll("details.call").forEach(el=>el.addEventListener("toggle",()=>{el.open?open.add(el.dataset.k):open.delete(el.dataset.k)}));
+ }
+ const ap=d.appointments.filter(a=>ymd(a.start)>=today).sort((a,b)=>a.start.localeCompare(b.start));
+ if(!ap.length)$("book").innerHTML=`<p class="empty">Nothing booked yet. Ask Sari for a vaccination or a check-up and it appears here.</p>`;
+ else{const days=[...new Set(ap.map(a=>ymd(a.start)))];
+  $("book").innerHTML=days.map(day=>`<div class="day"><h3>${dayName(day,today)}</h3>${ap.filter(a=>ymd(a.start)===day).map(a=>
+   `<div class="appt ${a.status==="cancelled"?"cancelled":""}"><time datetime="${esc(a.start)}">${hm(a.start)}</time><b>${esc(a.pet)} (${esc(a.species)}), ${esc(SVC[a.service]||a.service)}</b><span>${esc(a.vet)}${a.owner?` · ${esc(a.owner)}`:""}${a.status==="cancelled"?" · cancelled":""}</span></div>`).join("")}</div>`).join("")}
+ if(d.hours)$("hours").textContent=`Open Monday to Saturday, ${d.hours.map(([a,b])=>`${String(a).padStart(2,"0")}:00–${b}:00`).join(" and ")}. Vets: ${(d.vets||[]).join(" and ")}.`;
+ $("upd").textContent="Last update "+new Date().toLocaleTimeString("en-GB")+".";
 }
-load(); setInterval(load,5000);
+load();setInterval(load,3000);
 </script></body></html>
