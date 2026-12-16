@@ -91,8 +91,9 @@ def tool_note(name, r):
     """A short, human line for the front desk about what a tool call returned."""
     if r.get("error"): return str(r["error"])[:90]
     if name == "find_slots":
-        n = len(r.get("slots", []))
-        return f"{n} free slot{'s' if n != 1 else ''}" + (f", first {r['slots'][0]}" if n else "")
+        slots = r.get("slots", []); n = len(slots) + int(r.get("more") or 0)
+        first = slots[0].get("time") if slots and isinstance(slots[0], dict) else (slots[0] if slots else "")
+        return f"{n} free slot{'s' if n != 1 else ''}" + (f", first {first}" if first else "")
     if name in ("book", "reschedule") and r.get("ok"): return f"appointment #{r.get('appointment_id')}"
     if name == "cancel" and r.get("ok"): return "cancelled"
     if r.get("ok") is False: return str(r.get("reason") or "not done")[:90]

@@ -1,5 +1,5 @@
 """The agent's turn handling without a phone or a model: python test_agent.py"""
-import asyncio, os, tempfile
+import asyncio, os, re, tempfile
 from types import SimpleNamespace as NS
 os.environ["CLINIC_DB"] = os.path.join(tempfile.mkdtemp(), "clinic.db")
 from app import clinic
@@ -66,7 +66,7 @@ async def run():
     tool = next((e for e in b.events if e["k"] == "tool"), {})
     reply = next((e for e in b.events if e["k"] == "sari"), {})
     check("timeline order: caller, tool, Sari", kinds[:3] == ["caller", "tool", "sari"])
-    check("tool line says what came back", tool.get("name") == "find_slots" and "free slot" in tool.get("note", ""))
+    check("tool line says what came back", tool.get("name") == "find_slots" and re.fullmatch(r"\d+ free slots?, first \d\d:\d\d", tool.get("note", "")))
     check("reply carries its first-words time", isinstance(reply.get("ms"), int) and reply["ms"] >= 300)
     row = clinic.db().execute("select events, ended from calls where call_sid='CA2'").fetchone()
     check("saved after the turn, while the call is still on", row[0] and '"find_slots"' in row[0] and row[1] is None)
