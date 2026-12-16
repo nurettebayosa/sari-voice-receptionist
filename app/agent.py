@@ -189,26 +189,34 @@ class Agent:
                 await self.say("Sorry, I'm having trouble hearing the system right now. Could you say that again?" if self.lang == "en-US"
                                else "Maaf, sistem kami sedang lambat. Boleh diulangi sebentar lagi?")
                 return
-            async for chunk in stream:
-                d = chunk.choices[0].delta if chunk.choices else None
-                if not d: continue
-                if d.content:
-                    buf += d.content
-                    # speak sentence by sentence so the caller hears the first words quickly
-                    while (m := re.search(r"[.!?]\s", buf)):
-                        part, buf = buf[:m.end()], buf[m.end():]
-                        said += part
-                        await self.say(part, last=False)
-                for tc in d.tool_calls or []:
-                    # Gemini sends index=None and one whole call per chunk; OpenAI sends an index and streams the arguments.
-                    key = tc.index if tc.index is not None else (tc.id or len(calls))
-                    c = calls.setdefault(key, {"id": "", "name": "", "args": "", "extra": None})
-                    c["id"] = tc.id or c["id"]
-                    if tc.function and tc.function.name: c["name"] = tc.function.name
-                    if tc.function and tc.function.arguments: c["args"] += tc.function.arguments
-                    # Gemini 3 rejects the next turn unless each call's thought signature is sent back with it.
-                    extra = (getattr(tc, "model_extra", None) or {}).get("extra_content")
-                    if extra: c["extra"] = extra
+            try:
+                async for chunk in stream:
+                    d = chunk.choices[0].delta if chunk.choices else None
+                    if not d: continue
+                    if d.content:
+                        buf += d.content
+                        # speak sentence by sentence so the caller hears the first words quickly
+                        while (m := re.search(r"[.!?]\s", buf)):
+                            part, buf = buf[:m.end()], buf[m.end():]
+                            said += part
+                            await self.say(part, last=False)
+                    for tc in d.tool_calls or []:
+                        # Gemini sends index=None and one whole call per chunk; OpenAI sends an index and streams the arguments.
+                        key = tc.index if tc.index is not None else (tc.id or len(calls))
+                        c = calls.setdefault(key, {"id": "", "name": "", "args": "", "extra": None})
+                        c["id"] = tc.id or c["id"]
+                        if tc.function and tc.function.name: c["name"] = tc.function.name
+                        if tc.function and tc.function.arguments: c["args"] += tc.function.arguments
+                        # Gemini 3 rejects the next turn unless each call's thought signature is sent back with it.
+                        extra = (getattr(tc, "model_extra", None) or {}).get("extra_content")
+                        if extra: c["extra"] = extra
+            except Exception as e:
+                # The model failed halfway through a reply: say so instead of going silent.
+                print("model stream failed:", type(e).__name__, str(e)[:160])
+                if said: self.messages.append({"role": "assistant", "content": said})
+                await self.say("Sorry, I lost my train of thought for a second. Could you say that again?" if self.lang == "en-US"
+                               else "Maaf, tadi sempat terputus sebentar. Boleh diulangi?")
+                return
             if buf.strip():
                 said += buf
                 await self.say(buf, last=not calls)
@@ -227,7 +235,10 @@ class Agent:
                     await self.end("done")
                 return
             for i, c in calls.items():
-                args = json.loads(c["args"] or "{}")
+                try:
+                    args = json.loads(c["args"] or "{}")
+                except ValueError:
+                    args = {}
                 if c["name"] == "transfer_to_vet":
                     return await self.transfer(args.get("reason", ""))
                 if c["name"] == "end_call":
@@ -248,6 +259,21 @@ class Agent:
         await self.say("Baik, ini perlu ditangani dokter sekarang. Saya sambungkan ke dokter jaga, mohon tunggu sebentar ya."
                        if self.lang == "id-ID" else "Okay, this needs a vet right now. I'm connecting you to our on-call vet, please hold.")
         await self.end("transfer", reason)
+
+    def interrupted(self, heard):
+        """The caller talked over Sari: stop the reply still being written, and remember only what they heard."""
+        if self.task is not None and not self.task.done() and not self.committed:
+            self.task.cancel()
+        note = (heard or "").strip() + " …(interrupted)"
+        last = self.messages[-1] if self.messages else None
+        if last and last["role"] == "user":
+            # The reply in progress was never stored: store the part the caller heard.
+            self.messages.append({"role": "assistant", "content": note})
+            return
+        for m in reversed(self.messages):
+            if m["role"] == "assistant" and m.get("content"):
+                m["content"] = note
+                break
 
     async def time_limit(self, seconds):
         """A demo call ends politely after a few minutes, so one caller cannot spend the whole trial credit."""

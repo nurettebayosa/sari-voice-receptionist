@@ -157,11 +157,8 @@ async def ws(socket: WebSocket):
             elif t == "prompt" and agent and msg.get("last", True):
                 agent.hear(msg.get("voicePrompt", ""))
             elif t == "interrupt" and agent:
-                # keep the model's memory honest: the caller only heard part of the last reply
-                for m in reversed(agent.messages):
-                    if m["role"] == "assistant" and m.get("content"):
-                        m["content"] = msg.get("utteranceUntilInterrupt", "") + " …(interrupted)"
-                        break
+                # keep the model's memory honest: the caller only heard part of the reply
+                agent.interrupted(msg.get("utteranceUntilInterrupt", ""))
             elif t == "error":
                 print("ConversationRelay error:", msg.get("description"))
     except WebSocketDisconnect:

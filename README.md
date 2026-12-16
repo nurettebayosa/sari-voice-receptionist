@@ -38,7 +38,7 @@ Point your Twilio number's voice webhook to `https://<PUBLIC_HOST>/twiml` (HTTP 
 
 No phone number yet? Open `https://<PUBLIC_HOST>/call` to call Sari from the browser with the Twilio Voice SDK. Or `python sim.py` lets you type to Sari over the same WebSocket protocol Twilio uses, and `python test_flow.py` runs scripted calls (booking, emergency, English).
 
-Offline checks, no phone and no model: `python test_triage.py` (65 phrasings, emergencies and look-alikes), `python test_tools.py` (the yes-gate, real slots only, safe reschedule) and `python test_server.py` (masked numbers on the dashboard, the signed WebSocket, the daily cap).
+Offline checks, no phone and no model: `python test_triage.py` (65 phrasings, emergencies and look-alikes), `python test_tools.py` (the yes-gate, real slots only, safe reschedule) `python test_server.py` (masked numbers on the dashboard, the signed WebSocket, the daily cap, the emergency handoff) and `python test_agent.py` (a model failure mid-reply is apologised for; an interruption stops the reply and keeps only what the caller heard).
 
 ## Safety and cost guards
 
