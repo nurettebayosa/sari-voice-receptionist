@@ -4,7 +4,8 @@ from openai import AsyncOpenAI
 from . import clinic
 
 LLM = AsyncOpenAI(base_url=os.environ.get("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
-                  api_key=os.environ.get("LLM_API_KEY", "missing"))
+                  api_key=os.environ.get("LLM_API_KEY", "missing"),
+                  max_retries=0, timeout=12.0)  # no silent retry with back-off: a refused model hands over to the next one at once
 MODEL = os.environ.get("LLM_MODEL", "gemini-2.5-flash")
 # Free tiers have per-minute limits: when one model refuses, the call moves on to the next instead of dropping.
 MODELS = [MODEL] + [m.strip() for m in os.environ.get("LLM_FALLBACKS", "").split(",") if m.strip() and m.strip() != MODEL]
