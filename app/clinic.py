@@ -1,5 +1,10 @@
 """Clinic data and the actions the voice agent can take (SQLite, no external services)."""
-import sqlite3, os, datetime as dt, json, re
+import sqlite3, os, time, datetime as dt, json, re
+
+# The clinic keeps Jakarta hours wherever the server runs (Render boots in UTC if TZ is missing).
+os.environ.setdefault("TZ", "Asia/Jakarta")
+if hasattr(time, "tzset"):
+    time.tzset()
 
 DB = os.environ.get("CLINIC_DB", os.path.join(os.path.dirname(__file__), "..", "clinic.db"))
 OPEN_HOURS = [(9, 12), (13, 17)]          # clinic hours, 30-minute slots

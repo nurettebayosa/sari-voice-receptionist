@@ -36,6 +36,8 @@ def ws_sig(call_sid):
 
 def mask(phone):
     """The public dashboard shows only the last three digits of a number."""
+    if (phone or "").startswith("client:"):
+        return "browser"
     digits = "".join(ch for ch in (phone or "") if ch.isdigit())
     return ("•••• " + digits[-3:]) if len(digits) > 3 else ("browser" if phone else "")
 app = FastAPI(title="Sari – voice receptionist")

@@ -23,7 +23,7 @@ today = c.get("/api/today").json()
 nums = [k["phone"] for k in today["calls"]] + [a["owner_phone"] for a in today["appointments"]]
 check("dashboard masks every number", all("67890" not in (n or "") and "+62" not in (n or "") for n in nums))
 check("dashboard keeps the last three digits", any((n or "").endswith("890") for n in nums))
-check("mask of a browser caller", m.mask("client:abc") == "browser" and m.mask("") == "")
+check("mask of a browser caller", m.mask("client:abc") == "browser" and m.mask("client:web-1a2b3c203") == "browser" and m.mask("") == "")
 
 # With WS_SECRET, only a call that came through /twiml gets in.
 m = load(WS_SECRET="s3cret")
