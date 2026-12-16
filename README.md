@@ -8,13 +8,17 @@ Sari answers that phone. Callers talk normally, in Indonesian or English, and Sa
 - recognises returning callers by caller ID, knows their pets, and reminds them when a vaccine is overdue
 - quotes prices and times from clinic data, never from guesswork
 - sends emergencies (seizure, hit by a vehicle, poisoning, heavy bleeding…) straight to the on-call vet, using a rule-based check that runs before the model so it cannot be talked out of it
-- logs every call with outcome and transcript on a staff dashboard
+- shows every call on the clinic's front desk as it happens: what the caller said, which tool Sari used and what it returned, her reply with its first-words time, interruptions and the emergency rule that fired
+
+Live demo: call Sari from your browser at `/call` (the demo key is in the Devpost testing instructions) and watch the call on the front desk at https://sari-voice-receptionist.onrender.com/
 
 ## How it works
 
+![How a call reaches Sari](docs/architecture.svg)
+
 ```
 caller ──► Twilio number ──► POST /twiml ──► <Connect><ConversationRelay>
-                                                   │  (Deepgram STT, Google Chirp 3 HD voice, en-US + id-ID)
+                                                   │  (Deepgram nova-3 STT, Google Chirp 3 HD voice, en-US + id-ID)
                                                    ▼
                                        wss://…/ws  (FastAPI)
                                        Agent: LLM with tools ──► SQLite clinic schedule
@@ -22,7 +26,7 @@ caller ──► Twilio number ──► POST /twiml ──► <Connect><Convers
 ```
 
 - `app/main.py`: TwiML webhook, ConversationRelay WebSocket, handoff action, dashboard API
-- `app/agent.py`: one Agent per call; streams the reply sentence by sentence so the caller hears the first words quickly; handles interruptions
+- `app/agent.py`: one Agent per call; streams the reply sentence by sentence so the caller hears the first words quickly; handles interruptions; says “let me check the schedule” while a lookup runs; if the first Gemini model has not answered in 2.5 s (`LLM_HEDGE_S`), asks the next one in `LLM_FALLBACKS` too and takes the first answer
 - `app/clinic.py`: schedule, slot search, booking rules, triage rules
 
 ## Run it
@@ -38,7 +42,7 @@ Point your Twilio number's voice webhook to `https://<PUBLIC_HOST>/twiml` (HTTP 
 
 No phone number yet? Open `https://<PUBLIC_HOST>/call` to call Sari from the browser with the Twilio Voice SDK. Or `python sim.py` lets you type to Sari over the same WebSocket protocol Twilio uses, and `python test_flow.py` runs scripted calls (booking, emergency, English).
 
-Offline checks, no phone and no model: `python test_triage.py` (65 phrasings, emergencies and look-alikes), `python test_tools.py` (the yes-gate, real slots only, safe reschedule) `python test_server.py` (masked numbers on the dashboard, the signed WebSocket, the daily cap, the emergency handoff) and `python test_agent.py` (a model failure mid-reply is apologised for; an interruption stops the reply and keeps only what the caller heard).
+Offline checks, no phone and no model: `python test_triage.py` (65 phrasings, emergencies and look-alikes), `python test_tools.py` (the yes-gate, real slots only, safe reschedule) `python test_server.py` (masked numbers on the dashboard, the signed WebSocket, the daily cap, the emergency handoff) and `python test_agent.py` (a model failure mid-reply is apologised for; an interruption stops the reply and keeps only what the caller heard; the front desk timeline; no silence during a lookup; a slow or refused model is replaced at once).
 
 ## Safety and cost guards
 
