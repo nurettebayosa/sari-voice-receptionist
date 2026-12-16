@@ -87,6 +87,10 @@ def detect_lang(text, current):
     return current
 
 
+FILLER = {"en-US": {"find_slots": "Let me check the schedule.", "other": "One moment."},
+          "id-ID": {"find_slots": "Sebentar, saya cek jadwalnya dulu ya.", "other": "Sebentar ya."}}
+
+
 def tool_note(name, r):
     """A short, human line for the front desk about what a tool call returned."""
     if r.get("error"): return str(r["error"])[:90]
@@ -214,6 +218,7 @@ class Agent:
             return await self.transfer("emergency: " + text)
         lang_name = "English" if self.lang == "en-US" else "Indonesian"
         self.messages.append({"role": "user", "content": f"{text}\n\n(caller is speaking {lang_name}; answer in {lang_name})"})
+        filled = False
         for _ in range(4):                       # tool rounds
             buf, said, calls = "", "", {}
             stream = await self.open_stream()
@@ -249,6 +254,11 @@ class Agent:
                 await self.say("Sorry, I lost my train of thought for a second. Could you say that again?" if self.lang == "en-US"
                                else "Maaf, tadi sempat terputus sebentar. Boleh diulangi?")
                 return
+            names = {c["name"] for c in calls.values()}
+            if calls and not filled and not (said + buf).strip() and names & {"find_slots", "book", "reschedule", "cancel"}:
+                # The second model round after a tool can take seconds on a slow day: say so instead of leaving silence.
+                said, filled = FILLER[self.lang]["find_slots" if "find_slots" in names else "other"], True
+                await self.say(said, last=True)
             if buf.strip():
                 said += buf
                 await self.say(buf, last=not calls)

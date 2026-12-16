@@ -65,7 +65,8 @@ async def run():
     kinds = [e["k"] for e in b.events]
     tool = next((e for e in b.events if e["k"] == "tool"), {})
     reply = next((e for e in b.events if e["k"] == "sari"), {})
-    check("timeline order: caller, tool, Sari", kinds[:3] == ["caller", "tool", "sari"])
+    check("timeline order: caller, Sari's 'let me check', tool, Sari", kinds[:4] == ["caller", "sari", "tool", "sari"])
+    check("no silence while the schedule is checked", reply.get("text") == "Let me check the schedule." and b.events[3]["text"].startswith("Tomorrow"))
     check("tool line says what came back", tool.get("name") == "find_slots" and re.fullmatch(r"\d+ free slots?, first \d\d:\d\d", tool.get("note", "")))
     check("reply carries its first-words time", isinstance(reply.get("ms"), int) and reply["ms"] >= 300)
     row = clinic.db().execute("select events, ended from calls where call_sid='CA2'").fetchone()
@@ -80,7 +81,7 @@ async def run():
     check("an ended call stays ended", ended and clinic.db().execute("select ended from calls where call_sid='CA2'").fetchone()[0] == ended)
 
 asyncio.run(run())
-total = 12
+total = 13
 for b in bad: print("WRONG:", b)
 print(f"{total - len(bad)}/{total} right")
 raise SystemExit(1 if bad else 0)
