@@ -21,7 +21,7 @@ VOICE_EN = os.environ.get("VOICE_EN", "en-US-Chirp3-HD-Aoede")
 VOICE_ID = os.environ.get("VOICE_ID", "id-ID-Chirp3-HD-Aoede")
 # Speech recognition per language, "Provider:model".
 STT_EN = os.environ.get("STT_EN", "Deepgram:nova-3-general").split(":")
-STT_ID = os.environ.get("STT_ID", "Deepgram:nova-2-general").split(":")
+STT_ID = os.environ.get("STT_ID", "Deepgram:nova-3-general").split(":")  # Twilio's own default for id-ID; nova-2 heard nothing after the switch (17 Dec)
 DEMO_CALLERS = {"budi": "+6281234567890"}               # a saved client from the demo data, to show caller recognition
 # Optional: the WebSocket accepts only calls that came through /twiml (an HMAC of the CallSid in the URL).
 WS_SECRET = os.environ.get("WS_SECRET", "")
