@@ -8,6 +8,7 @@ LLM = AsyncOpenAI(base_url=os.environ.get("LLM_BASE_URL", "https://generativelan
                   max_retries=0, timeout=12.0)  # no silent retry with back-off: a refused model hands over to the next one at once
 MODEL = os.environ.get("LLM_MODEL", "gemini-2.5-flash")
 # Free tiers have per-minute limits: when one model refuses, the call moves on to the next instead of dropping.
+HEDGE_S = float(os.environ.get("LLM_HEDGE_S", "2.5"))
 MODELS = [MODEL] + [m.strip() for m in os.environ.get("LLM_FALLBACKS", "").split(",") if m.strip() and m.strip() != MODEL]
 CLINIC_NAME = os.environ.get("CLINIC_NAME", "Sahabat Pet Clinic")
 
@@ -196,11 +197,27 @@ class Agent:
         return {"error": "unknown tool"}
 
     async def open_stream(self):
-        for model in MODELS:
-            try:
-                return await LLM.chat.completions.create(model=model, messages=self.messages, tools=TOOLS, stream=True, temperature=0.4)
-            except Exception as e:  # rate limit or provider down: try the next model
-                print(f"LLM {model} failed: {str(e)[:120]}")
+        """Ask the first model; if it has not answered within HEDGE_S, ask the next one too and take whichever answers
+        first. A model that refuses (rate limit, outage) hands over to the next at once."""
+        async def one(model):
+            return await LLM.chat.completions.create(model=model, messages=self.messages, tools=TOOLS, stream=True, temperature=0.4)
+        order, pending = list(MODELS), {}
+        def start():
+            m = order.pop(0); pending[asyncio.ensure_future(one(m))] = m
+        start()
+        while pending:
+            done, _ = await asyncio.wait(pending, timeout=HEDGE_S if order else None, return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                start(); continue
+            for t in done:
+                m = pending.pop(t)
+                if t.exception() is None:
+                    for o in pending: o.cancel()
+                    for o in done - {t}:
+                        if not o.exception(): asyncio.ensure_future(o.result().close())
+                    return t.result()
+                print(f"LLM {m} failed: {str(t.exception())[:120]}")
+                if order: start()
         return None
 
     async def on_prompt(self, text, lang=None):

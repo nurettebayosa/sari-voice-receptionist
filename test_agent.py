@@ -80,8 +80,29 @@ async def run():
     b.save()  # a late save must not reopen a call that has ended
     check("an ended call stays ended", ended and clinic.db().execute("select ended from calls where call_sid='CA2'").fetchone()[0] == ended)
 
+    # 4. A slow model does not hold the call: after HEDGE_S the next model is asked too and the first answer wins;
+    #    a model that refuses hands over at once.
+    import app.agent as ag, time as _t
+    class Slow:
+        class chat:
+            class completions:
+                @staticmethod
+                async def create(model, **k):
+                    if model == "slow": await asyncio.sleep(5); return "slow-stream"
+                    if model == "down": raise RuntimeError("429")
+                    return "fast-stream"
+    keep = (ag.LLM, ag.MODELS, ag.HEDGE_S)
+    ag.LLM, ag.HEDGE_S = Slow, 0.2
+    try:
+        ag.MODELS = ["slow", "fast"]; t0 = _t.monotonic(); got = await Agent("CA3", "+620", send).open_stream()
+        check("slow model hedged by the next one", got == "fast-stream" and _t.monotonic() - t0 < 1.0)
+        ag.MODELS = ["down", "slow", "fast"]; t0 = _t.monotonic(); got = await Agent("CA4", "+620", send).open_stream()
+        check("refused model hands over at once", got == "fast-stream" and _t.monotonic() - t0 < 1.0)
+    finally:
+        ag.LLM, ag.MODELS, ag.HEDGE_S = keep
+
 asyncio.run(run())
-total = 13
+total = 15
 for b in bad: print("WRONG:", b)
 print(f"{total - len(bad)}/{total} right")
 raise SystemExit(1 if bad else 0)
