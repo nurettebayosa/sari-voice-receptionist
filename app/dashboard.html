@@ -84,7 +84,8 @@ footer{margin-top:28px;color:var(--muted);font-size:14px}
 <footer>Updates every 3 seconds. Times are the clinic's own (Jakarta). The first-words time runs from the moment the caller's words reach Sari's server to the moment her first sentence leaves it for the voice. <span id="upd"></span></footer>
 </div>
 <script>
-let lastSig="";
+let lastSig="",firstDraw=true;
+const seen=new Set();
 const $=id=>document.getElementById(id), open=new Set(), esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const hm=iso=>iso?iso.slice(11,16):"", ymd=iso=>iso?iso.slice(0,10):"";
 const dayName=(d,today)=>{const t=new Date(today+"T00:00:00"),x=new Date(d+"T00:00:00"),n=Math.round((x-t)/864e5);
@@ -129,6 +130,8 @@ async function load(){
  if(!calls.length)$("calls").innerHTML=`<p class="empty">No calls yet. Use the button above to call Sari from this browser.</p>`;
  else{
   if(!open.size&&calls[0])open.add(calls[0].started);
+  for(const k of calls)if(!seen.has(k.started)){seen.add(k.started);if(!firstDraw&&!k.ended)open.add(k.started)}  // a new call that is still on the line opens by itself
+  firstDraw=false;
   $("calls").innerHTML=calls.map(k=>{const[label,cls]=status(k,d.now),key=k.started;
    const body=k.ev.length?k.ev.map(evHtml).join(""):oldTurns(k)||`<p class="empty">Nothing said yet.</p>`;
    return`<details class="call" data-k="${esc(key)}"${open.has(key)?" open":""}><summary>
