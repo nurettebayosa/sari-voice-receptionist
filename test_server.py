@@ -50,7 +50,20 @@ with c.websocket_connect("/ws") as s:
     check("cap says why", "demo line" in said.get("token", ""))
     check("cap hangs up", end.get("type") == "end")
 
-total = 9
+# An emergency on the demo line explains itself; with a number, the vet hears the reason first.
+m = load()
+c = TestClient(m.app)
+hd = json.dumps({"reasonCode": "transfer", "reason": "emergency: anjing saya ketabrak motor", "lang": "id-ID"})
+x = c.post("/handoff", data={"HandoffData": hd}).text
+check("demo handoff says it is a demo, in Indonesian", "Ini nomor demo" in x and "ketabrak motor" in x and "<Hangup/>" in x)
+m.ON_CALL_VET = "+15550001111"
+x = c.post("/handoff", data={"HandoffData": hd}).text
+check("real handoff dials with a whisper", "<Number url=" in x and "/whisper?" in x and "+15550001111" in x)
+w = c.post("/whisper?r=anjing+saya+ketabrak+motor&l=id-ID").text
+check("whisper tells the vet the reason", "Darurat dari Sari" in w and "ketabrak motor" in w)
+check("a normal end just hangs up", c.post("/handoff", data={"HandoffData": json.dumps({"reasonCode": "hangup"})}).text.count("<Hangup/>") == 1)
+
+total = 13
 for b in bad: print("WRONG:", b)
 print(f"{total - len(bad)}/{total} right")
 raise SystemExit(1 if bad else 0)

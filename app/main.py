@@ -1,5 +1,6 @@
 """FastAPI server: TwiML webhook, ConversationRelay WebSocket, handoff action and a staff dashboard."""
 import asyncio, json, os, html, time, hmac, hashlib, base64, secrets
+from urllib.parse import urlencode
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, HTMLResponse, JSONResponse
 from . import clinic
@@ -100,9 +101,32 @@ async def incoming(request: Request):
 async def handoff(request: Request):
     form = await request.form()
     data = json.loads(form.get("HandoffData") or "{}")
-    if data.get("reasonCode") == "transfer" and ON_CALL_VET:
-        return twiml(f"<Dial>{html.escape(ON_CALL_VET)}</Dial>")
-    return twiml("<Hangup/>")
+    if data.get("reasonCode") != "transfer":
+        return twiml("<Hangup/>")
+    lang = "id-ID" if data.get("lang") == "id-ID" else "en-US"
+    reason = (data.get("reason") or "").removeprefix("emergency: ")[:200]
+    if ON_CALL_VET:
+        # The vet hears what the caller said before the caller is put through.
+        whisper = f"https://{PUBLIC_HOST}/whisper?" + urlencode({"r": reason, "l": lang})
+        return twiml(f'<Dial><Number url="{html.escape(whisper)}">{html.escape(ON_CALL_VET)}</Number></Dial>')
+    # No on-call number on this demo line: say so plainly instead of hanging up in silence.
+    line = (f"Ini nomor demo, jadi tidak ada dokter jaga yang tersambung. Di klinik sungguhan, dokter jaga sekarang menerima panggilan ini dan lebih dulu mendengar: {reason}. Kalau ini darurat sungguhan, segera bawa hewan Anda ke klinik hewan terdekat."
+            if lang == "id-ID" else
+            f"This is a demo line, so no on-call vet is connected. At a real clinic, the on-call vet would take this call now, after first hearing: {reason}. If this is a real emergency, please take your pet to the nearest vet straight away.")
+    return twiml(f'<Say language="{lang}" voice="{html.escape(say_voice(lang))}">{html.escape(line)}</Say><Hangup/>')
+
+
+def say_voice(lang):
+    voice = VOICE_ID if lang == "id-ID" else VOICE_EN
+    return f"Google.{voice}" if TTS_PROVIDER == "Google" else voice
+
+
+@app.api_route("/whisper", methods=["GET", "POST"])
+async def whisper(r: str = "", l: str = "en-US"):
+    lang = "id-ID" if l == "id-ID" else "en-US"
+    line = (f"Darurat dari Sari. Penelepon mengatakan: {r[:200]}. Menyambungkan sekarang."
+            if lang == "id-ID" else f"Emergency from Sari. The caller said: {r[:200]}. Connecting you now.")
+    return twiml(f'<Say language="{lang}" voice="{html.escape(say_voice(lang))}">{html.escape(line)}</Say>')
 
 
 @app.websocket("/ws")

@@ -263,7 +263,7 @@ class Agent:
         last = next((m.get("content") or "" for m in reversed(self.messages) if m["role"] == "assistant"), "")
         await asyncio.sleep(min(8, 1.5 + len(getattr(self, "_spoken_tail", "") or last) / 14))
         clinic.log_call(self.call_sid, self.phone, self.outcome, self.transcript(), ended=True)
-        await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": kind, "reason": reason})})
+        await self.send({"type": "end", "handoffData": json.dumps({"reasonCode": kind, "reason": reason, "lang": self.lang})})
 
     def transcript(self):
         # The language hint added to each caller turn is for the model, not for the staff reading the log.
