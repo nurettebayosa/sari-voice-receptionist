@@ -12,6 +12,28 @@ Sari answers that phone. Callers talk normally, in Indonesian or English, and Sa
 
 Live demo: call Sari from your browser at `/call` (the demo key is in the Devpost testing instructions) and watch the call on the front desk at https://sari-voice-receptionist.onrender.com/
 
+**Demo video (2:41, two real calls on 17 Dec 2026):** https://youtu.be/8lA6uoRe5Tg
+
+![The clinic's front desk: each call as it happens, with what the caller said, what Sari checked and the time to her first words](docs/front-desk.png)
+
+## For judges: where each criterion lives
+
+| Criterion | Where to look |
+|---|---|
+| Technological Implementation | [How it works](#how-it-works): ConversationRelay over a FastAPI WebSocket, replies streamed sentence by sentence, interruptions that keep only what the caller heard, a spoken filler during lookups, and hedged model requests after 2.5 s. 118 offline checks in [Run it](#run-it) |
+| Design | Bilingual from the first sentence (Indonesian or English), clear read-back before any booking, and polite endings for model failures, caps and time limits ([Safety and cost guards](#safety-and-cost-guards)) |
+| Potential Impact | Small vet clinics in Indonesia with one front-desk phone; Sari books against the real schedule and sends emergencies straight to the on-call vet ([Proof from real calls](#proof-from-real-calls)) |
+| Innovation/Idea | The emergency check is plain rules that run before the model, and the booking tool refuses until the caller says yes to the details read back, so the model cannot talk its way past either |
+| Presentation | The video shows two live calls end to end, with the front desk logging every turn |
+
+## Proof from real calls
+
+Calls to the live service on 17 Dec 2026, as the front desk logged them. The caller is a synthetic voice played into a real browser call; Sari's side is live.
+
+![The model tried to book before the caller agreed; the tool refused. Then "he just collapsed": an emergency rule matched before the model and the call went to the on-call vet](docs/emergency-call.png)
+
+![A call in Indonesian, logged turn by turn on the front desk](docs/indonesian-call.png)
+
 ## How it works
 
 ![How a call reaches Sari](docs/architecture.svg)
@@ -50,6 +72,14 @@ Offline checks, no phone and no model: `python test_triage.py` (65 phrasings, em
 - Sari books, cancels or moves only right after the caller says yes to the details read back to them; any "no", "nggak jadi" or "jangan" in that answer stops it.
 - The dashboard shows only the last three digits of a caller's number.
 - `WS_SECRET` (optional) makes the WebSocket accept only calls that came through `/twiml`. `MAX_CALLS_PER_DAY` (40) and `MAX_CALL_SECONDS` (360) end extra calls politely.
+
+## Limits
+
+- No public phone number yet: judges call from the browser at `/call` through the Twilio Voice SDK, which reaches the same ConversationRelay path as a real number.
+- The Twilio account is a trial, so each call starts with Twilio's short trial message before Sari speaks.
+- The free host sleeps when idle and is kept awake by a ping every 10 minutes; if a first call does not connect, wait a minute and call again.
+- Calls end politely after 6 minutes, and after 40 calls a day.
+- The clinic, its vets and its clients are a demo, seeded again each time the service starts.
 
 ## Host it (free)
 
