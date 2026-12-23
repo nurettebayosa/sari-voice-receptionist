@@ -77,13 +77,13 @@ Offline checks, no phone and no model: `python test_triage.py` (65 phrasings, em
 
 - No public phone number yet: judges call from the browser at `/call` through the Twilio Voice SDK, which reaches the same ConversationRelay path as a real number.
 - The Twilio account is a trial, so each call starts with Twilio's short trial message before Sari speaks.
-- The free host sleeps when idle and is kept awake by a ping every 10 minutes; if a first call does not connect, wait a minute and call again.
+- The free host sleeps after 15 minutes without traffic. A scheduled GitHub Actions ping asks for `/health` every 10 minutes, but GitHub often starts scheduled runs hours late, so the service may be asleep. Opening the call page wakes it: if the page takes up to a minute to load, the server was starting, and the call connects once the page shows.
 - Calls end politely after 6 minutes, and after 40 calls a day.
 - The clinic, its vets and its clients are a demo, seeded again each time the service starts.
 
 ## Host it (free)
 
-`render.yaml` describes one free Render web service: connect the repo, enter the secrets in the dashboard, and the server uses Render's own hostname for the TwiML and WebSocket URLs. Free services sleep after 15 minutes idle, so `.github/workflows/keep-alive.yml` pings `/health` (no model call) every 10 minutes; change its URL to your own service. Set `TZ` to the clinic's time zone. The demo clinic is seeded on start.
+`render.yaml` describes one free Render web service: connect the repo, enter the secrets in the dashboard, and the server uses Render's own hostname for the TwiML and WebSocket URLs. Free services sleep after 15 minutes idle, so `.github/workflows/keep-alive.yml` pings `/health` (no model call) on a 10-minute schedule; GitHub may run it late, so treat it as a help, not a guarantee. Change its URL to your own service. Set `TZ` to the clinic's time zone. The demo clinic is seeded on start.
 
 ## License
 
